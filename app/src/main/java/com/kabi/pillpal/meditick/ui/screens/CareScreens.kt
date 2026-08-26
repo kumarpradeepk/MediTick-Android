@@ -267,14 +267,13 @@ fun CareScreen(
     }
     ScreenBackground {
         LazyColumn(
-            Modifier.fillMaxSize().screenIn(),
+            Modifier.fillMaxSize().screenIn().statusBarsPadding(),
             contentPadding = PaddingValues(
                 start = DS.space.gutter, end = DS.space.gutter,
                 top = 12.dp, bottom = DS.space.dockClearance + 18.dp,
             ),
         ) {
             item {
-                Spacer(Modifier.statusBarsPadding().height(1.dp))
                 Row(Modifier.fillMaxWidth().appearFluidly(0), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         stringResource(R.string.tab_treatments), Modifier.weight(1f),
@@ -503,11 +502,10 @@ fun MedicationDetailScreen(repository: AppRepository, medicationId: String, onBa
     val medicationStatus = med.effectiveStatus(repository.prescription(med.prescriptionID))
     ScreenBackground {
         LazyColumn(
-            Modifier.fillMaxSize().screenIn(),
+            Modifier.fillMaxSize().screenIn().statusBarsPadding(),
             contentPadding = PaddingValues(horizontal = DS.space.gutter, vertical = 12.dp),
         ) {
             item {
-                Spacer(Modifier.statusBarsPadding().height(1.dp))
                 DetailTopBar(onBack, onEdit)
                 Spacer(Modifier.height(20.dp))
                 Row(Modifier.fillMaxWidth().appearFluidly(0), verticalAlignment = Alignment.CenterVertically) {
@@ -731,11 +729,10 @@ fun PrescriptionDetailScreen(
     val span = courseSpan(rx)
     ScreenBackground {
         LazyColumn(
-            Modifier.fillMaxSize().screenIn(),
+            Modifier.fillMaxSize().screenIn().statusBarsPadding(),
             contentPadding = PaddingValues(horizontal = DS.space.gutter, vertical = 12.dp),
         ) {
             item {
-                Spacer(Modifier.statusBarsPadding().height(1.dp))
                 DetailTopBar(onBack) { edit = true }
                 Spacer(Modifier.height(20.dp))
                 Row(Modifier.fillMaxWidth().appearFluidly(0), verticalAlignment = Alignment.CenterVertically) {

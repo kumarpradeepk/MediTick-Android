@@ -53,10 +53,6 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     var message by remember { mutableStateOf<String?>(null) }
-    fun openMail(subject: String) {
-        val uri = Uri.parse("mailto:tinkersmithstudio@gmail.com?subject=${Uri.encode(subject)}")
-        runCatching { context.startActivity(Intent(Intent.ACTION_SENDTO, uri)) }
-    }
     /** Opens an external destination; a missing browser must never crash Settings. */
     fun open(url: String) {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
@@ -107,14 +103,13 @@ fun SettingsScreen(
         else NotificationScheduler.effectiveSound(context, settings)
     ScreenBackground {
         LazyColumn(
-            Modifier.fillMaxSize().screenIn(),
+            Modifier.fillMaxSize().screenIn().statusBarsPadding(),
             contentPadding = PaddingValues(
                 start = DS.space.gutter, end = DS.space.gutter,
                 top = DS.space.screenTop, bottom = DS.space.dockClearance,
             ),
         ) {
             item {
-                Spacer(Modifier.statusBarsPadding().height(1.dp))
                 Text(
                     stringResource(R.string.settings_title), style = DS.type.display, color = DS.colors.ink,
                     modifier = Modifier.padding(bottom = 20.dp).appearFluidly(0),
@@ -126,6 +121,28 @@ fun SettingsScreen(
                     onClick = { open("https://play.google.com/redeem") })
                 RowDivider(); SettingsRow(Icons.Default.Group, DS.colors.cyan, stringResource(R.string.settings_join_community), stringResource(R.string.settings_join_community_sub),
                     onClick = { open(AppLinks.FACEBOOK_GROUP) })
+                RowDivider(); SettingsRow(Icons.Default.Restaurant, DS.colors.amber, stringResource(R.string.settings_meal_times), stringResource(R.string.settings_meal_times_sub),
+                    onClick = { if (billing.isPro) showMeals = true else onShowPaywall() }) {
+                    if (billing.isPro) Chevron() else StatusPill(stringResource(R.string.badge_pro), DS.colors.mint)
+                }
+                RowDivider(); SettingsRow(Icons.Default.Alarm, DS.colors.amber, stringResource(R.string.settings_follow_up), stringResource(R.string.settings_follow_up_sub),
+                    onClick = if (billing.isPro) null else onShowPaywall) {
+                    if (billing.isPro) MTToggle(settings.followUpEnabled, onCheckedChange = { settings.setFollowUp(it); NotificationScheduler.scheduleAll(context) })
+                    else StatusPill(stringResource(R.string.badge_pro), DS.colors.mint)
+                }
+                if (billing.isPro && settings.followUpEnabled) {
+                    RowDivider(); SettingsRow(Icons.Default.Timer, DS.colors.amber, stringResource(R.string.settings_follow_up_delay), pluralStringResource(R.plurals.settings_minutes, settings.nudgeDelayMinutes, settings.nudgeDelayMinutes), onClick = null) {
+                        var expanded by remember { mutableStateOf(false) }; Box {
+                            TextButton({ expanded = true }) { Text(stringResource(R.string.settings_minutes_short, settings.nudgeDelayMinutes), style = DS.type.labelSmall, color = DS.colors.ink) }
+                            DropdownMenu(expanded, { expanded = false }) { listOf(5, 10, 15, 30, 60).forEach { minutes -> DropdownMenuItem({ Text(stringResource(R.string.settings_minutes_short, minutes), style = DS.type.body, color = DS.colors.ink) }, { settings.setNudgeDelay(minutes); expanded = false; NotificationScheduler.scheduleAll(context) }) } }
+                        }
+                    }
+                }
+                RowDivider(); SettingsRow(Icons.Default.VisibilityOff, DS.colors.amber, stringResource(R.string.settings_hide_names), stringResource(R.string.settings_hide_names_sub),
+                    onClick = if (billing.isPro) null else onShowPaywall) {
+                    if (billing.isPro) MTToggle(settings.hideMedicationNames, onCheckedChange = { settings.updateHideMedicationNames(it); NotificationScheduler.scheduleAll(context) })
+                    else StatusPill(stringResource(R.string.badge_pro), DS.colors.mint)
+                }
             } }
             item { SettingsGroup(stringResource(R.string.settings_group_preferences), 3) {
                 SettingsRow(if (settings.appearance == AppearanceMode.LIGHT) Icons.Default.LightMode else Icons.Default.DarkMode, DS.colors.mint,
@@ -136,8 +153,6 @@ fun SettingsScreen(
                         stringResource(accentTitleRes(settings.accent)),
                     ),
                     onClick = { showAppearance = true })
-                RowDivider(); SettingsRow(Icons.Default.Restaurant, DS.colors.amber, stringResource(R.string.settings_meal_times), stringResource(R.string.settings_meal_times_sub),
-                    onClick = { if (billing.isPro) showMeals = true else onShowPaywall() }) { if (billing.isPro) Chevron() else StatusPill(stringResource(R.string.badge_pro), DS.colors.mint) }
                 RowDivider(); SettingsRow(Icons.Default.Widgets, DS.colors.cyan, stringResource(R.string.settings_widgets), stringResource(R.string.settings_widgets_sub), onClick = { infoDialog = "widgets" })
                 RowDivider(); SettingsRow(Icons.Default.Schedule, DS.colors.mint, stringResource(R.string.settings_dose_presets), stringResource(R.string.settings_dose_presets_sub), onClick = { showPresets = true })
                 RowDivider(); SettingsRow(Icons.Default.Language, DS.colors.mint, stringResource(R.string.settings_language), stringResource(languageTitleRes(settings.languageTag)), onClick = { showLanguage = true })
@@ -170,21 +185,6 @@ fun SettingsScreen(
                 RowDivider(); SettingsRow(Icons.Default.NotificationAdd, DS.colors.cyan, stringResource(R.string.settings_dose_reminders), stringResource(R.string.settings_dose_reminders_sub)) { MTToggle(settings.remindersEnabled, onCheckedChange = {
                     settings.setReminders(it); if (it) requestNotificationPermission(); NotificationScheduler.scheduleAll(context)
                 }) }
-                RowDivider(); SettingsRow(Icons.Default.Alarm, DS.colors.amber, stringResource(R.string.settings_follow_up), stringResource(R.string.settings_follow_up_sub),
-                    onClick = if (billing.isPro) null else onShowPaywall) {
-                    if (billing.isPro) MTToggle(settings.followUpEnabled, onCheckedChange = { settings.setFollowUp(it); NotificationScheduler.scheduleAll(context) }) else StatusPill(stringResource(R.string.badge_pro), DS.colors.mint)
-                }
-                if (billing.isPro && settings.followUpEnabled) {
-                    RowDivider(); SettingsRow(Icons.Default.Timer, DS.colors.amber, stringResource(R.string.settings_follow_up_delay), pluralStringResource(R.plurals.settings_minutes, settings.nudgeDelayMinutes, settings.nudgeDelayMinutes), onClick = null) {
-                        var expanded by remember { mutableStateOf(false) }; Box {
-                            TextButton({ expanded = true }) { Text(stringResource(R.string.settings_minutes_short, settings.nudgeDelayMinutes), style = DS.type.labelSmall, color = DS.colors.ink) }
-                            DropdownMenu(expanded, { expanded = false }) { listOf(5, 10, 15, 30, 60).forEach { minutes -> DropdownMenuItem({ Text(stringResource(R.string.settings_minutes_short, minutes), style = DS.type.body, color = DS.colors.ink) }, { settings.setNudgeDelay(minutes); expanded = false; NotificationScheduler.scheduleAll(context) }) } }
-                        }
-                    }
-                }
-                RowDivider(); SettingsRow(Icons.Default.VisibilityOff, DS.colors.ink2, stringResource(R.string.settings_hide_names), stringResource(R.string.settings_hide_names_sub)) {
-                    MTToggle(settings.hideMedicationNames, onCheckedChange = { settings.updateHideMedicationNames(it); NotificationScheduler.scheduleAll(context) })
-                }
                 RowDivider(); SettingsRow(Icons.Default.MusicNote, DS.colors.cyan, stringResource(R.string.settings_alert_sound), stringResource(alertSoundTitleRes(audibleSound)), onClick = { showSound = true })
                 RowDivider(); SettingsRow(Icons.Default.PriorityHigh, DS.colors.ink2, stringResource(R.string.settings_urgent), stringResource(R.string.settings_urgent_sub)) { MTToggle(settings.timeSensitiveEnabled, { settings.setTimeSensitive(it); NotificationScheduler.scheduleAll(context) }) }
                 if (android.os.Build.VERSION.SDK_INT >= 31) { RowDivider(); SettingsRow(Icons.Default.AlarmOn, DS.colors.amber, stringResource(R.string.settings_exact_alarm), stringResource(R.string.settings_exact_alarm_sub), onClick = { runCatching { context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}"))) } }) }
@@ -197,19 +197,7 @@ fun SettingsScreen(
                 RowDivider(); SettingsRow(Icons.Default.Download, DS.colors.cyan, stringResource(R.string.settings_import), stringResource(R.string.settings_import_sub), onClick = { importer.launch(arrayOf("application/json", "text/json", "text/plain")) })
                 RowDivider(); SettingsRow(Icons.Default.Delete, DS.colors.coral, stringResource(R.string.settings_erase), stringResource(R.string.settings_erase_sub), onClick = { confirmErase = true })
             } }
-            item { Box(Modifier.padding(top = DS.space.section).appearFluidly(6)) { CommunityCard(onOpen = ::open) } }
-            item { SettingsGroup(stringResource(R.string.settings_group_community), 7) {
-                SettingsRow(Icons.Default.BugReport, DS.colors.cyan, stringResource(R.string.settings_feedback), stringResource(R.string.settings_feedback_sub), onClick = { openMail(context.getString(R.string.mail_subject_bug)) })
-                RowDivider(); SettingsRow(Icons.Default.Lightbulb, DS.colors.mint, stringResource(R.string.settings_feature_request), stringResource(R.string.settings_feature_request_sub), onClick = { openMail(context.getString(R.string.mail_subject_feature)) })
-                RowDivider(); SettingsRow(Icons.Default.Star, DS.colors.amber, stringResource(R.string.settings_review), onClick = {
-                    val uri = Uri.parse("market://details?id=${context.packageName}"); runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
-                })
-                RowDivider(); SettingsRow(Icons.Default.Share, DS.colors.cyan, stringResource(R.string.settings_share), onClick = {
-                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, context.getString(R.string.settings_share_text))
-                    context.startActivity(Intent.createChooser(send, context.getString(R.string.settings_share)))
-                })
-            } }
-            item { SettingsGroup(stringResource(R.string.settings_group_about), 8) {
+            item { SettingsGroup(stringResource(R.string.settings_group_about), 6) {
                 if (AppLinks.isConfigured(AppLinks.WEBSITE)) {
                     SettingsRow(Icons.Default.Public, DS.colors.cyan, stringResource(R.string.settings_website), onClick = { open(AppLinks.WEBSITE) }); RowDivider()
                 }
@@ -407,25 +395,6 @@ internal val supportedLanguageTags = listOf(
 /** Chime, Bell and Urgent are part of Pro. */
 internal fun alertSoundRequiresPro(sound: AlertSound): Boolean =
     sound == AlertSound.CHIME || sound == AlertSound.BELL || sound == AlertSound.URGENT
-
-/** The community card: an invitation plus the two places conversations happen. */
-@Composable
-private fun CommunityCard(onOpen: (String) -> Unit) {
-    GlassCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(DS.space.cardPadding)) {
-        Text(stringResource(R.string.settings_community_title), color = DS.colors.ink, style = DS.type.title)
-        Spacer(Modifier.height(DS.space.tight))
-        Text(stringResource(R.string.settings_community_body), color = DS.colors.ink2, style = DS.type.bodySmall)
-        Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(DS.space.row)) {
-            if (AppLinks.isConfigured(AppLinks.FACEBOOK_GROUP)) {
-                PrimaryButton(stringResource(R.string.brand_facebook), { onOpen(AppLinks.FACEBOOK_GROUP) }, Modifier.weight(1f))
-            }
-            if (AppLinks.isConfigured(AppLinks.REDDIT)) {
-                GhostButton(stringResource(R.string.brand_reddit), { onOpen(AppLinks.REDDIT) }, Modifier.weight(1f))
-            }
-        }
-    }
-}
 
 /** In-app language override; iOS and Android offer the same eight. */
 @Composable

@@ -96,7 +96,7 @@ fun ProgressScreen(repository: AppRepository, settings: SettingsStore, isPro: Bo
 
     ScreenBackground {
         LazyColumn(
-            Modifier.fillMaxSize().screenIn(),
+            Modifier.fillMaxSize().screenIn().statusBarsPadding(),
             contentPadding = PaddingValues(
                 start = DS.space.gutter, end = DS.space.gutter,
                 top = DS.space.screenTop, bottom = DS.space.dockClearance,
@@ -104,7 +104,6 @@ fun ProgressScreen(repository: AppRepository, settings: SettingsStore, isPro: Bo
             verticalArrangement = Arrangement.spacedBy(DS.space.card),
         ) {
             item {
-                Spacer(Modifier.statusBarsPadding().height(1.dp))
                 Text(stringResource(R.string.progress_title), style = DS.type.display, color = DS.colors.ink)
             }
             if (data.medications.isEmpty()) item {
@@ -122,9 +121,9 @@ fun ProgressScreen(repository: AppRepository, settings: SettingsStore, isPro: Bo
                     }
                 }
                 item {
-                    Row(Modifier.appearFluidly(2), horizontalArrangement = Arrangement.spacedBy(DS.space.row)) {
+                    Row(Modifier.appearFluidly(2).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(DS.space.row)) {
                         // Momentum first: the streak leads, timing follows.
-                        StreakTile(streak, best, Modifier.weight(1f)) { detail = "streak" }
+                        StreakTile(streak, best, Modifier.weight(1f).fillMaxHeight()) { detail = "streak" }
                         // On-time: until a few doses are taken there is no
                         // rate to show — the tile says so instead.
                         if (hasTakenLogs) MetricTile(
@@ -132,9 +131,9 @@ fun ProgressScreen(repository: AppRepository, settings: SettingsStore, isPro: Bo
                             formatPercent((onTime * 100).toInt()),
                             stringResource(R.string.progress_metric_on_time),
                             stringResource(R.string.progress_metric_window, settings.onTimeWindowMinutes),
-                            Modifier.weight(1f),
+                            Modifier.weight(1f).fillMaxHeight(),
                         ) { detail = "timing" }
-                        else InsightsSoonTile(Modifier.weight(1f)) { detail = "timing" }
+                        else InsightsSoonTile(Modifier.weight(1f).fillMaxHeight()) { detail = "timing" }
                     }
                 }
                 item { InsightCard(repository.activeMedications, stats, Modifier.appearFluidly(3)) }

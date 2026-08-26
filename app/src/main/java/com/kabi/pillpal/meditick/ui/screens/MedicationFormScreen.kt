@@ -18,6 +18,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -48,6 +49,7 @@ import androidx.compose.ui.res.stringResource
 import android.content.Context
 import androidx.annotation.StringRes
 import com.kabi.pillpal.meditick.R
+import com.kabi.pillpal.meditick.billing.AIScanPurchaseIdentity
 import com.kabi.pillpal.meditick.formatMediumDate
 import com.kabi.pillpal.meditick.weekdayInitial
 import androidx.compose.ui.text.SpanStyle
@@ -134,7 +136,7 @@ private fun sundayFirstInitials(): List<String> {
 fun MedicationFormScreen(
     repository: AppRepository, editingId: String?, prescriptionId: String?,
     onClose: () -> Unit, onSaved: () -> Unit,
-    isPro: Boolean = true, aiScanAccountID: String = "android-preview-account",
+    isPro: Boolean = true, aiScanIdentity: AIScanPurchaseIdentity? = null,
     onShowPaywall: () -> Unit = {}, startWithScan: Boolean = false,
 ) {
     val existing = repository.medication(editingId)
@@ -174,6 +176,14 @@ fun MedicationFormScreen(
     var duplicateName by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf<Medication?>(null) }
     var showScan by remember { mutableStateOf(false) }
+    // Scanner-only test entitlement; false in all Release builds.
+    val hasProScanAccess = isPro || ScanDebugOptions.forceProAccess
+    val effectiveScanIdentity = aiScanIdentity ?: if (ScanDebugOptions.forceProAccess) {
+        // Accepted only by a non-production backend with
+        // AI_SCAN_ALLOW_DEBUG_IDENTITY=true. Production always rejects it.
+        AIScanPurchaseIdentity.debug("meditick-android-local-debug")
+    } else null
+
     /** True once Instant Scan filled the basics — drives the AI-filled tags. */
     var prefilledFromScan by remember { mutableStateOf(false) }
 
@@ -187,7 +197,7 @@ fun MedicationFormScreen(
     // Entering straight from a Home / Add New "Instant Scan" tap.
     LaunchedEffect(startWithScan) {
         if (!startWithScan) return@LaunchedEffect
-        if (ScanQuota.canStart(context, isPro)) showScan = true else onShowPaywall()
+        if (ScanQuota.canStart(context, hasProScanAccess)) showScan = true else onShowPaywall()
     }
 
     /** Clears the whole draft for "Add another" from the success screen. */
@@ -206,16 +216,18 @@ fun MedicationFormScreen(
         // Full-screen scanner; a picked match prefills the basics and jumps
         // past the describe step, exactly like iOS.
         ScanToAddScreen(
-            isPro = isPro,
-            accountID = aiScanAccountID,
+            isPro = hasProScanAccess,
+            purchaseIdentity = effectiveScanIdentity,
             onClose = { showScan = false; if (startWithScan && name.isBlank()) onClose() },
             onMatch = { candidate ->
                 name = candidate.name
                 candidate.strengthText?.let(::parseStrength)?.let { strength = it.first; strengthUnit = it.second }
                 candidate.form?.let { form = it }
                 candidate.note?.takeIf { instructions.isBlank() }?.let { instructions = it }
-                ScanQuota.consume(context, isPro)
-                prefilledFromScan = true
+                ScanQuota.consume(context, hasProScanAccess)
+                // Keep AI-specific field badges hidden while OCR-only
+                // scanning is active; fields are still prefilled normally.
+                prefilledFromScan = candidate.source == ScanCandidate.Source.AI
                 showScan = false
                 step = 1
             },
@@ -264,7 +276,7 @@ fun MedicationFormScreen(
                     when (active) {
                         0 -> DescribeStep(describe, { describe = it }, catalog, presets,
                             scanCaption = when {
-                                isPro -> stringResource(R.string.scan_card_caption_quota, ScanQuota.aiRemaining(context))
+                                hasProScanAccess -> stringResource(R.string.scan_local_identifying)
                                 ScanQuota.remainingFree(context) > 0 -> stringResource(R.string.scan_card_caption_free, ScanQuota.remainingFree(context))
                                 else -> stringResource(R.string.scan_card_caption_locked)
                             },

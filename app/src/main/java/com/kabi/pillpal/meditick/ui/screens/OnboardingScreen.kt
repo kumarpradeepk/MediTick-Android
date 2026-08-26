@@ -11,6 +11,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -68,47 +70,57 @@ private fun SplashStep(next: () -> Unit) {
     val c = DS.colors
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-            .padding(horizontal = DS.space.gutter, vertical = 28.dp)
+            .padding(horizontal = DS.space.gutter)
             .screenIn(),
     ) {
-        Spacer(Modifier.weight(.25f))
-        Box(Modifier.fillMaxWidth().appearFluidly(0), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CapsuleTickMark()
-                Spacer(Modifier.height(19.dp))
-                // A hairline pill rather than a filled chip: a block of amber
-                // directly under the mark would out-shout it.
-                Row(
-                    Modifier.clip(DS.radius.pill).border(1.dp, c.amber.copy(alpha = .28f), DS.radius.pill)
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(c.amber))
-                    Text(stringResource(R.string.onboarding_badge).trim(), color = c.amberText, style = DS.type.kickerSmall)
+        // A fixed-ratio layout clips on short screens or large font scale;
+        // this scrolls instead, staying centred when everything fits.
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+            val viewportHeight = maxHeight
+            Column(
+                Modifier.fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .heightIn(min = viewportHeight)
+                    .padding(vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+            ) {
+                Box(Modifier.fillMaxWidth().appearFluidly(0), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CapsuleTickMark()
+                        Spacer(Modifier.height(19.dp))
+                        // A hairline pill rather than a filled chip: a block of amber
+                        // directly under the mark would out-shout it.
+                        Row(
+                            Modifier.clip(DS.radius.pill).border(1.dp, c.amber.copy(alpha = .28f), DS.radius.pill)
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(c.amber))
+                            Text(stringResource(R.string.onboarding_badge).trim(), color = c.amberText, style = DS.type.kickerSmall)
+                        }
+                    }
+                }
+                TwoToneDisplay(stringResource(R.string.onboarding_headline), Modifier.appearFluidly(1))
+                Text(
+                    stringResource(R.string.onboarding_subhead), color = c.ink2, style = DS.type.body,
+                    modifier = Modifier.widthIn(max = 330.dp).appearFluidly(2),
+                )
+                SurfaceCard(Modifier.fillMaxWidth().appearFluidly(3)) {
+                    FeatureRow(Icons.Default.AutoAwesome, c.mint, stringResource(R.string.onboarding_feature_sentence))
+                    RowDivider()
+                    FeatureRow(Icons.Default.NotificationsActive, c.cyan, stringResource(R.string.onboarding_feature_meals))
+                    RowDivider()
+                    FeatureRow(Icons.Default.Lock, c.amber, stringResource(R.string.onboarding_feature_private))
                 }
             }
         }
-        Spacer(Modifier.height(30.dp))
-        TwoToneDisplay(stringResource(R.string.onboarding_headline), Modifier.appearFluidly(1))
         Spacer(Modifier.height(12.dp))
-        Text(
-            stringResource(R.string.onboarding_subhead), color = c.ink2, style = DS.type.body,
-            modifier = Modifier.widthIn(max = 330.dp).appearFluidly(2),
-        )
-        Spacer(Modifier.height(22.dp))
-        SurfaceCard(Modifier.fillMaxWidth().appearFluidly(3)) {
-            FeatureRow(Icons.Default.AutoAwesome, c.mint, stringResource(R.string.onboarding_feature_sentence))
-            RowDivider()
-            FeatureRow(Icons.Default.NotificationsActive, c.cyan, stringResource(R.string.onboarding_feature_meals))
-            RowDivider()
-            FeatureRow(Icons.Default.Lock, c.amber, stringResource(R.string.onboarding_feature_private))
-        }
-        Spacer(Modifier.weight(1f))
         PrimaryButton(
             stringResource(R.string.action_get_started), next,
             Modifier.fillMaxWidth().appearFluidly(4), leading = Icons.Default.ArrowForward,
         )
+        Spacer(Modifier.height(16.dp))
     }
 }
 

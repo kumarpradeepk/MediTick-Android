@@ -105,14 +105,13 @@ fun TodayScreen(
                 .sortedBy { (_, slotDoses) -> slotDoses.minOf { it.time } }
             val nowSlot = slotFor(now)
             LazyColumn(
-                Modifier.fillMaxSize().screenIn(),
+                Modifier.fillMaxSize().screenIn().statusBarsPadding(),
                 contentPadding = PaddingValues(
                     start = DS.space.gutter, end = DS.space.gutter,
                     top = DS.space.screenTop, bottom = DS.space.dockClearance + 18.dp,
                 ),
             ) {
                 item {
-                    Spacer(Modifier.statusBarsPadding())
                     // Unresolved, not merely upcoming: a missed dose is still
                     // waiting on the user, so "All done" must not claim the day
                     // is clear while one sits missed in the timeline below.
