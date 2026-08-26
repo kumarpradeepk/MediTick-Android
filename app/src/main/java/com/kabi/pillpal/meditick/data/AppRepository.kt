@@ -133,7 +133,7 @@ class AppRepository private constructor(private val context: Context) {
     ))
 
     fun doses(day: Long, now: Long = System.currentTimeMillis()): List<ScheduledDose> =
-        DoseEngine.doses(day, data.medications, data.mealTimes, data.logs, now)
+        DoseEngine.doses(day, data.medications, data.mealTimes, data.logs, now, data.prescriptions)
 
     fun logDose(dose: ScheduledDose, status: DoseStatus, actedAt: Long = System.currentTimeMillis(), note: String = "") {
         logDoses(listOf(dose), status, actedAt, note)
@@ -150,17 +150,31 @@ class AppRepository private constructor(private val context: Context) {
             nextLogs = nextLogs.filterNot {
                 it.id == existing || (!it.isAsNeeded && ScheduledDose.occurrenceKey(it.medicationID, it.scheduledAt) == dose.id)
             }
-            val log = DoseLog(
+            val nominal = inventoryAdjustment(previous, status, dose.amount)
+            val change = adjustStock(meds, dose.medication.id, nominal)
+            meds = change.medications
+            nextLogs += DoseLog(
                 // The occurrence's own amount — per-dose amounts mean two doses
                 // of one medication on the same day can differ.
                 medicationID = dose.medication.id, scheduledAt = dose.time, status = status,
                 actedAt = actedAt, amount = dose.amount, note = note,
+                // Re-affirming a take withdraws nothing, so the replacement log
+                // has to inherit what the log it supersedes actually withdrew.
+                stockDelta = when {
+                    status != DoseStatus.taken -> null
+                    nominal != 0.0 -> change.applied
+                    else -> previous?.let { -it.stockRestore() }
+                },
             )
-            nextLogs += log
-            val stockAdjustment = inventoryAdjustment(previous, status, log.amount)
-            if (stockAdjustment != 0.0) meds = adjustStock(meds, dose.medication.id, stockAdjustment)
         }
         update(data.copy(medications = meds, logs = nextLogs))
+        // Rescheduling cancels the *alarm*, but a notification already sitting
+        // in the shade is a separate object and survives it. Left there it
+        // keeps asking for a dose the user has just resolved — and re-tapping
+        // its Take action used to rewrite the log's timestamp.
+        doses.distinctBy { it.id }.forEach {
+            NotificationScheduler.dismissDoseNotification(context, it.medication.id, it.time)
+        }
     }
 
     fun removeLog(dose: ScheduledDose) {
@@ -170,32 +184,34 @@ class AppRepository private constructor(private val context: Context) {
         }
         if (removed.isEmpty()) return
         var meds = data.medications
-        removed.filter { it.status == DoseStatus.taken }.forEach { meds = adjustStock(meds, it.medicationID, it.amount) }
+        removed.filter { it.status == DoseStatus.taken }
+            .forEach { meds = adjustStock(meds, it.medicationID, it.stockRestore()).medications }
         update(data.copy(medications = meds, logs = data.logs.filterNot { log -> removed.any { it.id == log.id } }))
     }
 
     fun deleteLog(id: String) {
         val log = data.logs.firstOrNull { it.id == id } ?: return
-        val meds = if (log.status == DoseStatus.taken) adjustStock(data.medications, log.medicationID, log.amount) else data.medications
+        val meds = if (log.status == DoseStatus.taken) {
+            adjustStock(data.medications, log.medicationID, log.stockRestore()).medications
+        } else data.medications
         update(data.copy(medications = meds, logs = data.logs.filterNot { it.id == id }))
     }
 
     fun logAsNeeded(medication: Medication, amount: Double, note: String) {
         if (amount <= 0 || !amount.isFinite()) return
         val now = System.currentTimeMillis()
+        val change = adjustStock(data.medications, medication.id, -amount)
         val log = DoseLog(
             medicationID = medication.id, scheduledAt = now, status = DoseStatus.taken,
             actedAt = now, amount = amount, note = note, isAsNeeded = true,
+            stockDelta = change.applied,
         )
-        update(data.copy(
-            medications = adjustStock(data.medications, medication.id, -amount),
-            logs = data.logs + log,
-        ))
+        update(data.copy(medications = change.medications, logs = data.logs + log))
     }
 
     fun refillStock(id: String, amount: Double) {
         if (amount <= 0 || !amount.isFinite()) return
-        update(data.copy(medications = adjustStock(data.medications, id, amount)))
+        update(data.copy(medications = adjustStock(data.medications, id, amount).medications))
     }
 
     fun logsForPrescription(id: String): List<DoseLog> {
@@ -217,13 +233,30 @@ class AppRepository private constructor(private val context: Context) {
     fun exportJson(): String = data.toJson().toString(2)
 
     fun importJson(raw: String): Boolean = runCatching {
-        val decoded = AppData.fromJson(JSONObject(raw))
+        val json = JSONObject(raw)
+        // Lenient decoding turns an unrelated JSON object into an empty AppData
+        // rather than an error, and this replaces everything the user has.
+        require(AppData.isSnapshot(json))
+        val decoded = AppData.fromJson(json)
         require(decoded.schemaVersion in 1..1)
         update(decoded)
     }.isSuccess
 
-    private fun adjustStock(list: List<Medication>, id: String, amount: Double) = list.map {
-        if (it.id == id && it.inventoryEnabled) it.copy(stock = (it.stock + amount).coerceAtLeast(0.0)) else it
+    /** A stock write together with the change it actually made. */
+    private data class StockChange(val medications: List<Medication>, val applied: Double)
+
+    /**
+     * Stock is floored at zero, so a withdrawal from an empty bottle moves it
+     * less than asked. Reporting the real movement is what lets the caller undo
+     * exactly what was done instead of conjuring units the bottle never held.
+     */
+    private fun adjustStock(list: List<Medication>, id: String, amount: Double): StockChange {
+        val target = list.firstOrNull { it.id == id && it.inventoryEnabled } ?: return StockChange(list, 0.0)
+        val next = (target.stock + amount).coerceAtLeast(0.0)
+        return StockChange(
+            list.map { if (it.id == target.id) it.copy(stock = next) else it },
+            next - target.stock,
+        )
     }
 
     @Synchronized
@@ -268,9 +301,15 @@ internal fun previousLogForDose(logs: List<DoseLog>, dose: ScheduledDose): DoseL
             !it.isAsNeeded && ScheduledDose.occurrenceKey(it.medicationID, it.scheduledAt) == dose.id
         }
 
+/**
+ * What undoing a taken log owes the bottle back. Logs that recorded their real
+ * withdrawal reverse exactly that; older ones only know the nominal amount.
+ */
+internal fun DoseLog.stockRestore(): Double = stockDelta?.let { -it } ?: amount
+
 internal fun inventoryAdjustment(previous: DoseLog?, target: DoseStatus, targetAmount: Double): Double = when {
     target == DoseStatus.taken && previous?.status != DoseStatus.taken -> -targetAmount
-    target != DoseStatus.taken && previous?.status == DoseStatus.taken -> previous.amount
+    target != DoseStatus.taken && previous?.status == DoseStatus.taken -> previous.stockRestore()
     else -> 0.0
 }
 

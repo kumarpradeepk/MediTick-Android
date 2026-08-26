@@ -522,6 +522,8 @@
     <string name="settings_notif_permission_sub">눌러서 알림을 허용하세요</string>
     <string name="settings_notif_status">알림 상태</string>
     <string name="settings_notif_status_sub">Android 알림 설정 열기</string>
+    <string name="settings_notif_status_off_sub">알림이 차단되어 어떤 알림도 도착할 수 없어요. 눌러서 다시 켜 주세요.</string>
+    <string name="settings_notif_status_off_badge">꺼짐</string>
     <string name="settings_dose_reminders">복용 알림</string>
     <string name="settings_dose_reminders_sub">복용 시간마다 알림</string>
     <string name="settings_follow_up">후속 알림</string>
@@ -555,6 +557,15 @@
     <string name="settings_erase_sub">모든 약, 일정, 기록</string>
     <string name="settings_erase_title">모두 지울까요?</string>
     <string name="settings_erase_body">이 기기의 모든 약, 처방, 기록이 영구적으로 삭제돼요.</string>
+    <string name="settings_import_confirm_title">모두 바꿀까요?</string>
+    <string name="settings_import_confirm_body">가져오면 이 기기에 있는 데이터(%1$s, %2$s)가 백업 내용으로 바뀌어요. 되돌릴 수 없어요.</string>
+    <string name="settings_import_confirm_action">내 데이터 바꾸기</string>
+    <plurals name="settings_import_confirm_medications">
+        <item quantity="other">약 %1$d개</item>
+    </plurals>
+    <plurals name="settings_import_confirm_logs">
+        <item quantity="other">복용 기록 %1$d개</item>
+    </plurals>
     <string name="settings_msg_link_failed">링크를 열 수 없어요.</string>
     <string name="settings_msg_exported">백업을 내보냈어요.</string>
     <string name="settings_msg_export_failed">백업을 내보내지 못했어요.</string>

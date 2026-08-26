@@ -546,6 +546,8 @@
     <string name="settings_notif_permission_sub">Tippen, um Erinnerungen zu erlauben</string>
     <string name="settings_notif_status">Mitteilungsstatus</string>
     <string name="settings_notif_status_sub">Android-Mitteilungseinstellungen öffnen</string>
+    <string name="settings_notif_status_off_sub">Mitteilungen sind blockiert – keine Erinnerung erreicht dich. Tippen, um sie wieder zu erlauben.</string>
+    <string name="settings_notif_status_off_badge">Aus</string>
     <string name="settings_dose_reminders">Dosis-Erinnerungen</string>
     <string name="settings_dose_reminders_sub">Eine Mitteilung zu jeder Dosis</string>
     <string name="settings_follow_up">Nachfass-Erinnerung</string>
@@ -580,6 +582,17 @@
     <string name="settings_erase_sub">Jedes Medikament, jeder Plan, jeder Eintrag</string>
     <string name="settings_erase_title">Wirklich alles löschen?</string>
     <string name="settings_erase_body">Das löscht alle Medikamente, Rezepte und die Historie dauerhaft von diesem Gerät.</string>
+    <string name="settings_import_confirm_title">Wirklich alles ersetzen?</string>
+    <string name="settings_import_confirm_body">Der Import ersetzt, was auf diesem Gerät liegt – %1$s und %2$s – durch den Inhalt des Backups. Das lässt sich nicht rückgängig machen.</string>
+    <string name="settings_import_confirm_action">Meine Daten ersetzen</string>
+    <plurals name="settings_import_confirm_medications">
+        <item quantity="one">%1$d Medikament</item>
+        <item quantity="other">%1$d Medikamente</item>
+    </plurals>
+    <plurals name="settings_import_confirm_logs">
+        <item quantity="one">%1$d Dosis-Eintrag</item>
+        <item quantity="other">%1$d Dosis-Einträge</item>
+    </plurals>
     <string name="settings_msg_link_failed">Dieser Link ließ sich nicht öffnen.</string>
     <string name="settings_msg_exported">Backup exportiert.</string>
     <string name="settings_msg_export_failed">Das Backup ließ sich nicht exportieren.</string>

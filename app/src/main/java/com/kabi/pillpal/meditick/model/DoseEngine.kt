@@ -48,10 +48,18 @@ object DoseEngine {
         val ratio: Double? get() = if (takenTotal == 0) null else onTime.toDouble() / takenTotal
     }
 
-    fun timingSummary(logs: List<DoseLog>, from: Long, windowMinutes: Int): TimingSummary {
+    /**
+     * [to] bounds the window at both ends. Without it a dose pre-logged for
+     * later today would be classified — always as "early" by the hours still to
+     * run — and would drag the on-time card down for a dose the user took ahead
+     * of time on purpose.
+     */
+    fun timingSummary(
+        logs: List<DoseLog>, from: Long, windowMinutes: Int, to: Long = System.currentTimeMillis(),
+    ): TimingSummary {
         var onTime = 0; var early = 0; var late = 0; var skipped = 0
         val window = windowMinutes * 60_000L
-        logs.filter { !it.isAsNeeded && it.scheduledAt >= from }.forEach { log ->
+        logs.filter { !it.isAsNeeded && it.scheduledAt >= from && it.scheduledAt <= to }.forEach { log ->
             if (log.status == DoseStatus.skipped) { skipped++; return@forEach }
             val drift = log.actedAt - log.scheduledAt
             when {
@@ -113,14 +121,32 @@ object DoseEngine {
         return raw.distinctBy { it.time / 60_000L }
     }
 
+    /**
+     * Whether a linked course had already ended on [day] with nobody marking it
+     * so. An explicit archive or completion is cascaded onto every child with a
+     * timestamp, which the per-occurrence filter in [doses] applies — that is
+     * what keeps the history from before the change. A course left `active`
+     * past its end date writes no such marker, so its medications have to be
+     * stopped here instead; this is the half of iOS's
+     * `Medication.isScheduling(parent:now:)` that Android was missing.
+     */
+    fun parentCourseEnded(parent: Prescription?, day: Long): Boolean =
+        parent != null && parent.status == TreatmentStatus.active &&
+            parent.effectiveStatus(day) == TreatmentStatus.completed
+
     fun doses(
         day: Long,
         medications: List<Medication>,
         mealTimes: MealTimes,
         logs: List<DoseLog>,
         now: Long = System.currentTimeMillis(),
+        // Appended rather than placed next to `medications` so the existing
+        // positional callers keep compiling.
+        prescriptions: List<Prescription> = emptyList(),
     ): List<ScheduledDose> = buildList {
+        val parents = prescriptions.associateBy { it.id }
         medications.filterNot { it.isArchived && it.archivedAt == null }.forEach { medication ->
+            if (parentCourseEnded(parents[medication.prescriptionID], day)) return@forEach
             val firing = firingTimes(medication.schedule, day, mealTimes).filter { occurrence ->
                 (!medication.isArchived || medication.archivedAt?.let { occurrence.time < it } == true) &&
                     (medication.completedAt?.let { occurrence.time < it } != false)
@@ -169,12 +195,13 @@ object DoseEngine {
     fun stats(
         fromDay: Long, toDay: Long, medications: List<Medication>, mealTimes: MealTimes,
         logs: List<DoseLog>, now: Long = System.currentTimeMillis(),
+        prescriptions: List<Prescription> = emptyList(),
     ): Stats {
         var total = Stats()
         var day = startOfDay(fromDay)
         val end = startOfDay(toDay)
         while (day <= end) {
-            total += stats(doses(day, medications, mealTimes, logs, now))
+            total += stats(doses(day, medications, mealTimes, logs, now, prescriptions))
             day = addDays(day, 1)
         }
         return total
@@ -189,7 +216,7 @@ object DoseEngine {
         var streak = 0
         var day = startOfDay(now)
         repeat(maxDays) { index ->
-            val stats = stats(doses(day, data.medications, data.mealTimes, data.logs, now))
+            val stats = stats(doses(day, data.medications, data.mealTimes, data.logs, now, data.prescriptions))
             val resolved = stats.taken + stats.skipped
             val complete = stats.missed == 0 && stats.pending == 0 && resolved > 0
             val empty = stats.scheduled == 0 || (resolved == 0 && stats.missed == 0)
@@ -207,7 +234,9 @@ object DoseEngine {
         var best = 0; var current = 0
         var day = addDays(startOfToday(), -(maxDays - 1))
         repeat(maxDays) {
-            val value = stats(doses(day, data.medications, data.mealTimes, data.logs, System.currentTimeMillis()))
+            val value = stats(doses(
+                day, data.medications, data.mealTimes, data.logs, System.currentTimeMillis(), data.prescriptions,
+            ))
             val resolved = value.taken + value.skipped
             if (resolved > 0 && value.missed == 0 && value.pending == 0) {
                 current++; best = maxOf(best, current)
@@ -216,6 +245,33 @@ object DoseEngine {
         }
         return best
     }
+
+    const val SLOT_MORNING = 0
+    const val SLOT_MIDDAY = 1
+    const val SLOT_EVENING = 2
+    const val SLOT_BEDTIME = 3
+
+    /**
+     * The one day-part boundary set for the whole app — every timeline header,
+     * pattern bucket and slot tint has to agree or a 4 PM dose lands in two
+     * different parts of the day on two screens. The cuts match iOS's
+     * `DaySlot.slot(forHour:)` and the preset hour ranges the dose form places
+     * a preset dose in, so a dose added to "Midday" stays there.
+     */
+    fun daySlotForHour(hour: Int): Int = when {
+        // Bedtime wraps midnight. A 2 AM dose belongs to the night before, not
+        // to the morning — `DaySlot.presetHourRange` already says so (morning
+        // starts at 4), and without the wrap that dose gets a sunrise glyph in
+        // amber on a screen where amber means "morning".
+        hour < 4 -> SLOT_BEDTIME
+        hour < 12 -> SLOT_MORNING
+        hour < 17 -> SLOT_MIDDAY
+        hour < 21 -> SLOT_EVENING
+        else -> SLOT_BEDTIME
+    }
+
+    fun daySlotForTime(time: Long): Int =
+        daySlotForHour(Calendar.getInstance().apply { timeInMillis = time }.get(Calendar.HOUR_OF_DAY))
 
     /** The slot accounting for the most missed doses — the pattern line. */
     data class SlotPattern(val slot: Int, val missed: Int, val total: Int)
@@ -227,23 +283,17 @@ object DoseEngine {
     fun hardestSlot(
         fromDay: Long, toDay: Long, medications: List<Medication>, mealTimes: MealTimes,
         logs: List<DoseLog>, now: Long = System.currentTimeMillis(),
+        prescriptions: List<Prescription> = emptyList(),
     ): SlotPattern? {
         val missedBySlot = IntArray(4)
         var total = 0
         var day = startOfDay(fromDay)
         val end = startOfDay(toDay)
         while (day <= end) {
-            doses(day, medications, mealTimes, logs, now)
+            doses(day, medications, mealTimes, logs, now, prescriptions)
                 .filter { it.state == DoseState.MISSED }
                 .forEach { dose ->
-                    val hour = Calendar.getInstance().apply { timeInMillis = dose.time }.get(Calendar.HOUR_OF_DAY)
-                    val slot = when {
-                        hour < 11 -> 0
-                        hour < 16 -> 1
-                        hour < 21 -> 2
-                        else -> 3
-                    }
-                    missedBySlot[slot]++
+                    missedBySlot[daySlotForTime(dose.time)]++
                     total++
                 }
             day = addDays(day, 1)
@@ -253,8 +303,13 @@ object DoseEngine {
         return SlotPattern(worst, missedBySlot[worst], total)
     }
 
-    fun onTimeRate(logs: List<DoseLog>, windowMinutes: Int, from: Long): Double {
-        val taken = logs.filter { !it.isAsNeeded && it.status == DoseStatus.taken && it.scheduledAt >= from }
+    /** Same both-ended window as [timingSummary], for the same reason. */
+    fun onTimeRate(
+        logs: List<DoseLog>, windowMinutes: Int, from: Long, to: Long = System.currentTimeMillis(),
+    ): Double {
+        val taken = logs.filter {
+            !it.isAsNeeded && it.status == DoseStatus.taken && it.scheduledAt >= from && it.scheduledAt <= to
+        }
         if (taken.isEmpty()) return 1.0
         return taken.count { abs(it.actedAt - it.scheduledAt) <= windowMinutes * 60_000L }.toDouble() / taken.size
     }

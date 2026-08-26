@@ -12,6 +12,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -76,14 +78,21 @@ private fun rotatingSweep(colors: List<Color>, phase: Float, center: Offset): Br
     return Brush.sweepGradient(*stops, center = center)
 }
 
-/** The slowly turning mint → cyan → violet ring that marks an AI surface. */
-fun Modifier.auroraBorder(radius: Dp, width: Dp = 2.5.dp, durationMillis: Int = 3600): Modifier = composed {
+/**
+ * The slowly turning ring that marks an AI surface. Retuned to the redesign's
+ * three hues — a rainbow ramp would be the only saturated thing on the screen.
+ */
+fun Modifier.auroraBorder(radius: Dp, width: Dp = 1.5.dp, durationMillis: Int = 3600): Modifier = composed {
     val c = DS.colors
-    val colors = listOf(c.gradStart, c.cyan, c.violet, c.gradStart)
+    val colors = listOf(c.mint, c.cyan, c.amber, c.mint)
+    val still = reduceMotion()
     val transition = rememberInfiniteTransition(label = "aurora")
-    val phase by transition.animateFloat(
+    val animated by transition.animateFloat(
         0f, 1f, infiniteRepeatable(tween(durationMillis, easing = LinearEasing)), label = "auroraPhase",
     )
+    // Ambient motion: nothing the user did starts it, so it is the first thing
+    // to go when they have asked for animations off.
+    val phase = if (still) 0f else animated
     drawWithContent {
         drawContent()
         val stroke = width.toPx()
@@ -100,17 +109,18 @@ fun Modifier.auroraBorder(radius: Dp, width: Dp = 2.5.dp, durationMillis: Int = 
 
 // MARK: - Badges
 
-/** The violet → cyan "NEW" pill that rides beside the Instant Scan title. */
+/** The "NEW" pill that rides beside the Instant Scan title. */
 @Composable
 fun NewBadge(modifier: Modifier = Modifier) {
     val c = DS.colors
     Text(
-        stringResource(R.string.scan_badge_new),
-        color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 0.6.sp,
+        stringResource(R.string.scan_badge_new).uppercase(),
+        color = c.mint2, style = DS.type.kickerSmall,
         modifier = modifier
             .clip(RoundedCornerShape(50))
-            .background(Brush.linearGradient(listOf(c.violet, c.cyan)))
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .background(c.mint.copy(alpha = .10f))
+            .border(1.dp, c.mint.copy(alpha = .26f), RoundedCornerShape(50))
+            .padding(horizontal = 9.dp, vertical = 3.dp),
     )
 }
 
@@ -121,13 +131,13 @@ fun AIFilledBadge(text: String, modifier: Modifier = Modifier) {
     Row(
         modifier
             .clip(RoundedCornerShape(50))
-            .background(c.gradient)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .background(c.mint)
+            .padding(horizontal = 9.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Icon(Icons.Default.AutoAwesome, null, tint = c.onMint, modifier = Modifier.size(8.dp))
-        Text(text, color = c.onMint, fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 0.5.sp)
+        Icon(Icons.Default.AutoAwesome, null, tint = c.onMint, modifier = Modifier.size(9.dp))
+        Text(text.uppercase(), color = c.onMint, style = DS.type.kickerSmall)
     }
 }
 
@@ -138,43 +148,49 @@ fun ScannedBadge(modifier: Modifier = Modifier) {
     Row(
         modifier
             .clip(RoundedCornerShape(50))
-            .background(c.mint.copy(alpha = .12f))
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .background(c.mint.copy(alpha = .10f))
+            .border(1.dp, c.mint.copy(alpha = .26f), RoundedCornerShape(50))
+            .padding(horizontal = 11.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Icon(Icons.Default.AutoAwesome, null, tint = c.mint, modifier = Modifier.size(9.dp))
-        Text(
-            stringResource(R.string.scan_badge_scanned),
-            color = c.mint, fontSize = 10.5.sp, fontWeight = FontWeight.Black, letterSpacing = 0.5.sp,
-        )
+        Text(stringResource(R.string.scan_badge_scanned).uppercase(), color = c.mint2, style = DS.type.kickerSmall)
     }
 }
 
 // MARK: - Scanner tile
 
-/** The gradient scan-frame tile with a light beam sweeping down it. */
+/**
+ * The scan-frame tile: the same washed rounded square every other category
+ * uses, with a light beam travelling down it so the AI surface has one thing
+ * that breathes.
+ */
 @Composable
-fun ScanIconTile(size: Dp = 52.dp, radius: Dp = 18.dp) {
+fun ScanIconTile(size: Dp = 44.dp, radius: Dp = 16.dp) {
     val c = DS.colors
+    val still = reduceMotion()
     val transition = rememberInfiniteTransition(label = "scanTile")
-    val beam by transition.animateFloat(
+    val animated by transition.animateFloat(
         0f, 1f, infiniteRepeatable(tween(2400), RepeatMode.Reverse), label = "beam",
     )
+    val beam = if (still) 0.5f else animated
+    val shape = RoundedCornerShape(radius)
     Box(
-        Modifier.size(size).clip(RoundedCornerShape(radius)).background(c.gradient),
+        Modifier.size(size).clip(shape).background(c.mint.copy(alpha = .10f))
+            .border(1.dp, c.mint.copy(alpha = .20f), shape),
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.fillMaxWidth(0.88f).height(size * 0.3f)
-                .offset(y = (size - size * 0.3f) * (beam - 0.5f))
+            Modifier.fillMaxWidth(0.9f).height(size * 0.28f)
+                .offset(y = (size - size * 0.28f) * (beam - 0.5f))
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.White.copy(alpha = .5f), Color.Transparent),
+                        listOf(Color.Transparent, c.mint.copy(alpha = .18f), Color.Transparent),
                     ),
                 ),
         )
-        Icon(Icons.Default.DocumentScanner, null, tint = c.onMint, modifier = Modifier.size(size * 0.46f))
+        Icon(Icons.Default.DocumentScanner, null, tint = c.mint, modifier = Modifier.size(size * 0.45f))
     }
 }
 
@@ -183,41 +199,61 @@ fun ScanIconTile(size: Dp = 52.dp, radius: Dp = 18.dp) {
 /**
  * The Instant Scan entry row. Used verbatim on Today, in the Add New sheet and
  * in step 1 of the add flow so the feature always looks like the same door.
+ * A slow highlight sweeps across it — the only ambient motion on Today, which
+ * is what draws the eye to the newest feature without a badge shouting.
  */
 @Composable
 fun InstantScanCard(
     title: String,
     subtitle: String,
     modifier: Modifier = Modifier,
-    radius: Dp = 24.dp,
-    borderWidth: Dp = 2.5.dp,
+    radius: Dp = 28.dp,
+    borderWidth: Dp = 1.dp,
     onClick: () -> Unit,
 ) {
     val c = DS.colors
     val interaction = remember { MutableInteractionSource() }
     val haptics = rememberHaptics()
     val shape = RoundedCornerShape(radius)
-    Surface(
-        onClick = { haptics.tap(); onClick() },
-        interactionSource = interaction,
-        modifier = modifier.fillMaxWidth().pressScale(interaction, 0.98f).auroraBorder(radius, borderWidth),
-        shape = shape,
-        color = c.bg2,
+    val still = reduceMotion()
+    val transition = rememberInfiniteTransition(label = "scanCard")
+    val animatedSweep by transition.animateFloat(
+        -0.6f, 1.6f, infiniteRepeatable(tween(3600, easing = DS.motion.gentle)), label = "sweep",
+    )
+    // Parked off-card when animations are off, so the highlight never shows.
+    val sweep = if (still) -1f else animatedSweep
+    Box(
+        modifier.fillMaxWidth().pressScale(interaction, 0.977f)
+            .clip(shape).background(c.washGreen)
+            .border(borderWidth, c.mint.copy(alpha = .26f), shape)
+            .clickable(interaction, androidx.compose.material3.ripple()) { haptics.tap(); onClick() },
     ) {
+        Box(
+            Modifier.matchParentSize().drawWithContent {
+                drawContent()
+                val bandWidth = size.width * .42f
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        listOf(Color.Transparent, c.mint.copy(alpha = .07f), Color.Transparent),
+                        startX = sweep * size.width, endX = sweep * size.width + bandWidth,
+                    ),
+                )
+            },
+        )
         Row(
-            Modifier.padding(16.dp),
+            Modifier.padding(19.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             ScanIconTile()
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(title, color = c.ink, fontSize = 16.5.sp, fontWeight = FontWeight.Black)
+                    Text(title, color = c.ink, style = DS.type.rowTitle)
                     NewBadge()
                 }
-                Text(subtitle, color = c.ink2, fontSize = 12.5.sp)
+                Text(subtitle, color = c.ink2, style = DS.type.captionSmall)
             }
-            Icon(Icons.Default.ChevronRight, null, tint = c.ink3, modifier = Modifier.size(18.dp))
+            Chevron()
         }
     }
 }
@@ -257,20 +293,28 @@ fun ToastHost(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         AnimatedVisibility(
             visible = message != null,
-            enter = fadeIn(tween(200)) + scaleIn(tween(260), initialScale = 0.92f),
-            exit = fadeOut(tween(200)) + scaleOut(tween(200), targetScale = 0.96f),
+            enter = fadeIn(tween(DS.motion.NORMAL)) +
+                androidx.compose.animation.slideInVertically(tween(DS.motion.NORMAL, easing = DS.motion.standard)) { it / 3 } +
+                scaleIn(tween(DS.motion.NORMAL, easing = DS.motion.standard), initialScale = 0.96f),
+            exit = fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 0.97f),
         ) {
             Row(
                 Modifier.padding(bottom = 104.dp).navigationBarsPadding()
                     .clip(RoundedCornerShape(50)).background(c.toastBg)
-                    .padding(horizontal = 20.dp, vertical = 13.dp),
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
             ) {
-                Icon(Icons.Default.AutoAwesome, null, tint = c.mint, modifier = Modifier.size(14.dp))
+                // A plain accent dot, not an icon — the toast is a confirmation,
+                // and a sparkle here would read as "AI did something".
+                Box(
+                    Modifier.size(7.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(c.mint),
+                )
                 Text(
-                    message.orEmpty(), color = c.toastInk, fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+                    message.orEmpty(), color = c.toastInk, style = DS.type.bodySmall,
+                    textAlign = TextAlign.Center,
                 )
             }
         }

@@ -570,6 +570,8 @@
     <string name="settings_notif_permission_sub">Toca para permitir los avisos</string>
     <string name="settings_notif_status">Estado de notificaciones</string>
     <string name="settings_notif_status_sub">Abrir los ajustes de notificaciones de Android</string>
+    <string name="settings_notif_status_off_sub">Las notificaciones están bloqueadas: ningún recordatorio puede llegarte. Toca para volver a activarlas.</string>
+    <string name="settings_notif_status_off_badge">Desactivadas</string>
     <string name="settings_dose_reminders">Recordatorios de dosis</string>
     <string name="settings_dose_reminders_sub">Una notificación en cada dosis</string>
     <string name="settings_follow_up">Recordatorio de seguimiento</string>
@@ -605,6 +607,19 @@
     <string name="settings_erase_sub">Cada medicamento, plan y registro</string>
     <string name="settings_erase_title">¿Borrar todo?</string>
     <string name="settings_erase_body">Esto elimina permanentemente todos los medicamentos, recetas e historial de este dispositivo.</string>
+    <string name="settings_import_confirm_title">¿Reemplazar todo?</string>
+    <string name="settings_import_confirm_body">La importación reemplaza lo que hay en este dispositivo —%1$s y %2$s— con el contenido de la copia de seguridad. No se puede deshacer.</string>
+    <string name="settings_import_confirm_action">Reemplazar mis datos</string>
+    <plurals name="settings_import_confirm_medications">
+        <item quantity="one">%1$d medicamento</item>
+        <item quantity="many">%1$d medicamentos</item>
+        <item quantity="other">%1$d medicamentos</item>
+    </plurals>
+    <plurals name="settings_import_confirm_logs">
+        <item quantity="one">%1$d registro de dosis</item>
+        <item quantity="many">%1$d registros de dosis</item>
+        <item quantity="other">%1$d registros de dosis</item>
+    </plurals>
     <string name="settings_msg_link_failed">No se pudo abrir ese enlace.</string>
     <string name="settings_msg_exported">Copia de seguridad exportada.</string>
     <string name="settings_msg_export_failed">No se pudo exportar la copia de seguridad.</string>

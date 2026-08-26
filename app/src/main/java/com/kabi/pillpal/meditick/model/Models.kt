@@ -469,6 +469,11 @@ fun Medication.effectiveStatus(parent: Prescription? = null, at: Long = System.c
     completedAt != null -> TreatmentStatus.completed
     parent?.effectiveStatus(at) == TreatmentStatus.archived -> TreatmentStatus.archived
     parent?.effectiveStatus(at) == TreatmentStatus.completed -> TreatmentStatus.completed
+    // A finite course reads as Completed once its last day is behind us, with
+    // no status ever written — the same rule the parent prescription follows.
+    // Dose generation range-checks the end date on its own; this is what keeps
+    // the Treatments chips, the free-tier count and refill reminders in step.
+    schedule.endDate?.let { startOfToday(at) > startOfToday(it) } == true -> TreatmentStatus.completed
     else -> TreatmentStatus.active
 }
 
@@ -477,10 +482,20 @@ data class DoseLog(
     val id: String = UUID.randomUUID().toString(), val medicationID: String,
     val scheduledAt: Long, val status: DoseStatus, val actedAt: Long = System.currentTimeMillis(),
     val amount: Double = 1.0, val note: String = "", val isAsNeeded: Boolean = false,
+    /**
+     * The signed change this log actually made to inventory, which is smaller
+     * than [amount] when the bottle ran out first — stock never goes negative.
+     * Undo reverses this rather than the nominal amount, or an empty bottle
+     * would gain units it never had. Null on logs written before the field
+     * existed, and on anything decoded from an iOS export, which drops keys it
+     * does not know: those fall back to [amount], the previous behaviour.
+     */
+    val stockDelta: Double? = null,
 ) {
     fun toJson() = JSONObject().put("id", id).put("medicationID", medicationID)
         .put("scheduledAt", isoDate(scheduledAt)).put("status", status.name).put("actedAt", isoDate(actedAt))
         .put("amount", amount).put("note", note).put("isAsNeeded", isAsNeeded)
+        .putNullable("stockDelta", stockDelta)
     companion object {
         fun fromJson(json: JSONObject) = DoseLog(
             id = json.optString("id", UUID.randomUUID().toString()), medicationID = json.optString("medicationID"),
@@ -489,6 +504,7 @@ data class DoseLog(
             actedAt = parseDate(json.opt("actedAt")) ?: System.currentTimeMillis(),
             amount = json.optDouble("amount", 1.0), note = json.optString("note"),
             isAsNeeded = json.optBoolean("isAsNeeded"),
+            stockDelta = json.optNullableDouble("stockDelta"),
         )
     }
 }
@@ -513,6 +529,17 @@ data class AppData(
             mealTimes = MealTimes.fromJson(json.optJSONObject("mealTimes")),
             schemaVersion = json.optInt("schemaVersion", 1),
         )
+
+        /**
+         * Whether an object is plausibly one of our snapshots. Every field is
+         * read leniently, so an unrelated JSON object — another app's export, a
+         * `package.json` — decodes to an *empty* [AppData] instead of failing,
+         * and importing it would replace the user's history with nothing.
+         * Require at least one key only a MediTick snapshot carries.
+         */
+        fun isSnapshot(json: JSONObject): Boolean =
+            json.has("schemaVersion") ||
+                listOf("medications", "prescriptions", "logs").any { json.optJSONArray(it) != null }
     }
 }
 
@@ -558,7 +585,14 @@ fun startOfToday(now: Long = System.currentTimeMillis()): Long = java.util.Calen
     timeInMillis
 }
 
-fun isoDate(millis: Long): String = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+/**
+ * Deliberately without fractional seconds. iOS decodes the shared snapshot with
+ * `JSONDecoder.dateDecodingStrategy = .iso8601`, which is `.withInternetDateTime`
+ * and *not* `.withFractionalSeconds` — a `.SSS` throws on the first date field
+ * and fails the whole import, making the export contract one-way. [parseDate]
+ * still accepts the millisecond forms so files already written read back.
+ */
+fun isoDate(millis: Long): String = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
     timeZone = TimeZone.getTimeZone("UTC")
 }.format(Date(millis))
 fun parseDate(value: Any?): Long? = when (value) {

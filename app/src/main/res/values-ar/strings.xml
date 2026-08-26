@@ -642,6 +642,8 @@
     <string name="settings_notif_permission_sub">انقر للسماح بالتذكيرات</string>
     <string name="settings_notif_status">حالة الإشعارات</string>
     <string name="settings_notif_status_sub">افتح إعدادات إشعارات Android</string>
+    <string name="settings_notif_status_off_sub">الإشعارات محظورة — لن يصلك أي تذكير. انقر لإعادة تفعيلها.</string>
+    <string name="settings_notif_status_off_badge">معطّل</string>
     <string name="settings_dose_reminders">تذكيرات الجرعات</string>
     <string name="settings_dose_reminders_sub">إشعار عند كل جرعة</string>
     <string name="settings_follow_up">تذكير المتابعة</string>
@@ -680,6 +682,25 @@
     <string name="settings_erase_sub">كل دواء وخطة وسجل</string>
     <string name="settings_erase_title">محو كل شيء؟</string>
     <string name="settings_erase_body">سيؤدي هذا إلى حذف جميع الأدوية والوصفات الطبية والسجل نهائيًا من هذا الجهاز.</string>
+    <string name="settings_import_confirm_title">استبدال كل شيء؟</string>
+    <string name="settings_import_confirm_body">سيستبدل الاستيراد ما على هذا الجهاز — %1$s و%2$s — بمحتوى النسخة الاحتياطية. لا يمكن التراجع عن ذلك.</string>
+    <string name="settings_import_confirm_action">استبدال بياناتي</string>
+    <plurals name="settings_import_confirm_medications">
+        <item quantity="zero">%1$d دواء</item>
+        <item quantity="one">دواء واحد</item>
+        <item quantity="two">دواءان</item>
+        <item quantity="few">%1$d أدوية</item>
+        <item quantity="many">%1$d دواءً</item>
+        <item quantity="other">%1$d دواء</item>
+    </plurals>
+    <plurals name="settings_import_confirm_logs">
+        <item quantity="zero">%1$d جرعة مسجّلة</item>
+        <item quantity="one">جرعة واحدة مسجّلة</item>
+        <item quantity="two">جرعتان مسجّلتان</item>
+        <item quantity="few">%1$d جرعات مسجّلة</item>
+        <item quantity="many">%1$d جرعة مسجّلة</item>
+        <item quantity="other">%1$d جرعة مسجّلة</item>
+    </plurals>
     <string name="settings_msg_link_failed">تعذّر فتح هذا الرابط.</string>
     <string name="settings_msg_exported">تم تصدير النسخة الاحتياطية.</string>
     <string name="settings_msg_export_failed">تعذّر تصدير النسخة الاحتياطية.</string>

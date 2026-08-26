@@ -2,17 +2,27 @@
 
 package com.kabi.pillpal.meditick.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -23,16 +33,17 @@ import com.kabi.pillpal.meditick.formatPercent
 import com.kabi.pillpal.meditick.formatShortDate
 import com.kabi.pillpal.meditick.formatTime
 import com.kabi.pillpal.meditick.formatWeekdayDate
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.kabi.pillpal.meditick.data.AppRepository
 import com.kabi.pillpal.meditick.data.SettingsStore
 import com.kabi.pillpal.meditick.model.*
 import com.kabi.pillpal.meditick.ui.components.*
 import com.kabi.pillpal.meditick.ui.theme.DS
-import java.text.SimpleDateFormat
 import java.util.*
 
 private enum class TreatmentType(@StringRes val title: Int) {
@@ -47,6 +58,196 @@ private enum class TreatmentType(@StringRes val title: Int) {
     TreatmentStatus.completed -> R.string.status_completed
     TreatmentStatus.archived -> R.string.status_archived
 }
+
+// ─────────────────────────── Shared pieces ───────────────────────────
+
+/** Status as colour: the same green / cyan / grey run the chips and pills use. */
+@Composable
+private fun statusTint(status: TreatmentStatus): Color = when (status) {
+    TreatmentStatus.active -> DS.colors.mint
+    TreatmentStatus.completed -> DS.colors.cyan
+    TreatmentStatus.archived -> DS.colors.ink3
+}
+
+/** Completed and archived courses drop the accent wash so green keeps meaning "running". */
+private fun statusWash(status: TreatmentStatus) =
+    if (status == TreatmentStatus.active) CardWash.Green else CardWash.Cyan
+
+/** The uppercase eyebrow, carrying the redesign's 26-above / 10-below rhythm. */
+@Composable
+private fun Kicker(text: String, modifier: Modifier = Modifier) {
+    SectionLabel(text, modifier.padding(top = DS.space.section, bottom = DS.space.kicker))
+}
+
+/**
+ * The 5dp meter under a course card and the inventory count. It starts empty
+ * and fills on mount, so a screenful of cards reads as filling up rather than
+ * arriving already spent.
+ */
+@Composable
+private fun ThinProgress(progress: Float, tint: Color, modifier: Modifier = Modifier) {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val animated by animateFloatAsState(
+        if (shown) progress.coerceIn(0f, 1f) else 0f, DS.motion.ring(), label = "meter",
+    )
+    Box(modifier.fillMaxWidth().height(5.dp).clip(DS.radius.pill).background(DS.colors.track2)) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(animated).clip(DS.radius.pill).background(tint))
+    }
+}
+
+/** A big number with its small uppercase unit sitting on the same baseline. */
+@Composable
+private fun Figure(
+    value: String, unit: String?, modifier: Modifier = Modifier,
+    style: TextStyle = DS.type.figure, unitStyle: TextStyle = DS.type.kickerSmall,
+) {
+    Row(modifier) {
+        Text(value, Modifier.alignByBaseline(), color = DS.colors.ink, style = style)
+        if (!unit.isNullOrBlank()) {
+            Spacer(Modifier.width(4.dp))
+            Text(unit.uppercase(), Modifier.alignByBaseline(), color = DS.colors.ink2, style = unitStyle)
+        }
+    }
+}
+
+/** Name in ink, its qualifier in ink3 — the redesign's two-tone display line. */
+@Composable
+private fun TwoToneTitle(
+    lead: String, trail: String?, modifier: Modifier = Modifier,
+    style: TextStyle = DS.type.displaySmall,
+) {
+    Text(
+        buildAnnotatedString {
+            append(lead)
+            if (!trail.isNullOrBlank()) withStyle(SpanStyle(color = DS.colors.ink3)) { append(" $trail") }
+        },
+        modifier, color = DS.colors.ink, style = style,
+    )
+}
+
+/** The compact ink pill in the Treatments header. */
+@Composable
+private fun InkPillButton(text: String, icon: ImageVector, onClick: () -> Unit) {
+    val c = DS.colors
+    val interaction = remember { MutableInteractionSource() }
+    val haptics = rememberHaptics()
+    Row(
+        Modifier.pressScale(interaction, PRESS_CONTROL)
+            .clip(DS.radius.pill).background(c.ink)
+            .clickable(interaction, ripple(color = c.inkFg)) { haptics.tap(); onClick() }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = c.inkFg, modifier = Modifier.size(13.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(text, color = c.inkFg, style = DS.type.label)
+    }
+}
+
+/** One of the three equal metric tiles in a PROGRESS row. */
+@Composable
+private fun MetricTile(tint: Color, value: String, unit: String?, label: String, modifier: Modifier = Modifier) {
+    GlassCard(modifier, radius = 26.dp, contentPadding = PaddingValues(horizontal = 15.dp, vertical = 17.dp)) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(tint))
+        Spacer(Modifier.height(8.dp))
+        Figure(value, unit, style = DS.type.figureSmall, unitStyle = DS.type.labelSmall)
+        Spacer(Modifier.height(8.dp))
+        // Fixed at two lines so three tiles of unequal wording stay the same height.
+        Text(label, color = DS.colors.ink2, style = DS.type.captionSmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** The small outlined state badge closing a medication row. */
+@Composable
+private fun BadgePill(text: String, tint: Color) {
+    Text(
+        text, color = tint, style = DS.type.labelSmall, maxLines = 1,
+        modifier = Modifier.clip(DS.radius.pill).border(1.dp, tint.copy(.28f), DS.radius.pill)
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+    )
+}
+
+/**
+ * The one row shape the detail screens use: a small tinted tile, a title with
+ * an optional second line, and either a right-aligned value or a chevron.
+ */
+@Composable
+private fun DetailRow(
+    title: String, modifier: Modifier = Modifier,
+    icon: ImageVector? = null, tint: Color = DS.colors.ink2,
+    subtitle: String? = null, value: String? = null, onClick: (() -> Unit)? = null,
+) {
+    val c = DS.colors
+    Row(
+        modifier.fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = DS.space.rowPaddingH, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        icon?.let { IconTile(it, tint, 34.dp); Spacer(Modifier.width(13.dp)) }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(title, color = c.ink, style = DS.type.rowTitleSmall)
+            subtitle?.let { Text(it, color = c.ink2, style = DS.type.captionSmall) }
+        }
+        value?.let { Spacer(Modifier.width(10.dp)); Text(it, color = c.ink2, style = DS.type.labelSmall) }
+        if (onClick != null) { Spacer(Modifier.width(8.dp)); Chevron() }
+    }
+}
+
+/** A logged outcome: a state dot, the word, and the moment right-aligned. */
+@Composable
+private fun LogRow(tint: Color, label: String, time: String, trailing: @Composable (() -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = DS.space.rowPaddingH, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(tint))
+        Spacer(Modifier.width(12.dp))
+        Text(label, Modifier.weight(1f), color = DS.colors.ink, style = DS.type.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.width(10.dp))
+        Text(time, color = DS.colors.ink2, style = DS.type.captionSmall)
+        trailing?.invoke()
+    }
+}
+
+/**
+ * Splits a formatted clock time into the three parts the hero line sets at
+ * three different sizes. The string is walked rather than pattern-matched
+ * because the minute separator and the side the day marker sits on are the
+ * locale's choice, not ours — and a 24-hour locale has no marker at all.
+ */
+private fun clockParts(formatted: String): Triple<String, String, String> {
+    val first = formatted.indexOfFirst(Char::isDigit)
+    if (first < 0) return Triple(formatted, "", "")
+    val last = formatted.indexOfLast(Char::isDigit) + 1
+    val clock = formatted.substring(first, last)
+    val marker = formatted.substring(last).trim().ifEmpty { formatted.substring(0, first).trim() }
+    val hourEnd = clock.indexOfFirst { !it.isDigit() }.takeIf { it > 0 } ?: clock.length
+    return Triple(clock.substring(0, hourEnd), clock.substring(hourEnd), marker)
+}
+
+/**
+ * How far a course has run. [figure] is the days still to go on a bounded
+ * course and the days elapsed on an ongoing one; [fraction] is null when there
+ * is no end date, because an open course has no denominator to fill against.
+ */
+private data class CourseSpan(val figure: Int, val fraction: Float?)
+
+private fun courseSpan(rx: Prescription, now: Long = System.currentTimeMillis()): CourseSpan {
+    val today = DoseEngine.startOfDay(now)
+    val start = DoseEngine.startOfDay(rx.startDate)
+    val end = rx.endDate?.let(DoseEngine::startOfDay)
+    val elapsed = DoseEngine.calendarDayDistance(start, today)
+    if (end == null) return CourseSpan(elapsed + 1, null)
+    val total = DoseEngine.calendarDayDistance(start, end).coerceAtLeast(1)
+    return CourseSpan(
+        DoseEngine.calendarDayDistance(today, end).coerceAtLeast(0),
+        (elapsed.toFloat() / total).coerceIn(0f, 1f),
+    )
+}
+
+// ─────────────────────────── Treatments ───────────────────────────
 
 @Composable
 fun CareScreen(
@@ -66,23 +267,42 @@ fun CareScreen(
     }
     ScreenBackground {
         LazyColumn(
-            Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 126.dp),
+            Modifier.fillMaxSize().screenIn(),
+            contentPadding = PaddingValues(
+                start = DS.space.gutter, end = DS.space.gutter,
+                top = 12.dp, bottom = DS.space.dockClearance + 18.dp,
+            ),
         ) {
             item {
                 Spacer(Modifier.statusBarsPadding().height(1.dp))
-                Row(Modifier.appearFluidly(0), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.care_title), style = MaterialTheme.typography.headlineLarge, color = DS.colors.ink, modifier = Modifier.weight(1f))
-                    RoundIconButton(Icons.Default.Add, stringResource(R.string.care_add), { showAddMode = true }, tint = DS.colors.mint)
+                Row(Modifier.fillMaxWidth().appearFluidly(0), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(R.string.tab_treatments), Modifier.weight(1f),
+                        color = DS.colors.ink, style = DS.type.display,
+                    )
+                    InkPillButton(stringResource(R.string.action_add), Icons.Default.Add) { showAddMode = true }
                 }
             }
             item {
-                Spacer(Modifier.height(14.dp))
-                Row(Modifier.appearFluidly(1), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    TreatmentType.entries.forEach { value -> SelectChip(stringResource(value.title), typeFilter == value, { typeFilter = value }) }
+                Spacer(Modifier.height(20.dp))
+                // Both chip rows scroll rather than wrap: a filter that reflows to
+                // a second line moves the content below it every time it is used.
+                Row(
+                    Modifier.appearFluidly(1).horizontalScroll(rememberScrollState()).padding(1.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    TreatmentType.entries.forEach { value ->
+                        SelectChip(stringResource(value.title), typeFilter == value, { typeFilter = value }, dot = DS.colors.mint)
+                    }
                 }
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.appearFluidly(2), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    TreatmentStatus.entries.forEach { value -> SelectChip(stringResource(value.titleRes()), statusFilter == value, { statusFilter = value }) }
+                Spacer(Modifier.height(9.dp))
+                Row(
+                    Modifier.appearFluidly(2).horizontalScroll(rememberScrollState()).padding(1.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    TreatmentStatus.entries.forEach { value ->
+                        SelectChip(stringResource(value.titleRes()), statusFilter == value, { statusFilter = value })
+                    }
                 }
             }
             if (snapshot.medications.isEmpty() && snapshot.prescriptions.isEmpty()) {
@@ -94,60 +314,61 @@ fun CareScreen(
                 }
             } else {
                 if (typeFilter != TreatmentType.MEDICATIONS && visiblePrescriptions.isNotEmpty()) {
-                    item { SectionLabel(stringResource(R.string.care_section_prescriptions), Modifier.padding(top = 25.dp, bottom = 10.dp)) }
-                    items(visiblePrescriptions, key = { it.id }) { rx ->
-                        PrescriptionCard(repository, rx) { onPrescription(rx.id) }
-                        Spacer(Modifier.height(10.dp))
+                    item { Kicker(stringResource(R.string.care_section_prescriptions)) }
+                    itemsIndexed(visiblePrescriptions, key = { _, rx -> rx.id }) { index, rx ->
+                        PrescriptionCard(repository, rx, Modifier.appearFluidly(index + 3)) { onPrescription(rx.id) }
+                        Spacer(Modifier.height(DS.space.card))
                     }
                 }
                 if (typeFilter != TreatmentType.PRESCRIPTIONS && visibleMedications.isNotEmpty()) {
                     item {
-                        SectionLabel(
+                        Kicker(
                             stringResource(
                                 if (typeFilter == TreatmentType.MEDICATIONS || snapshot.prescriptions.isEmpty()) R.string.care_section_medications
                                 else R.string.care_section_standalone,
                             ),
-                            Modifier.padding(top = 18.dp, bottom = 10.dp),
                         )
                     }
                     item {
-                        GlassCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 3.dp)) {
-                            visibleMedications.forEachIndexed { index, med -> if (index > 0) RowDivider(); MedicationRow(med) { onMedication(med.id) } }
+                        SurfaceCard(Modifier.fillMaxWidth().appearFluidly(5)) {
+                            visibleMedications.forEachIndexed { index, med ->
+                                if (index > 0) RowDivider()
+                                MedicationRow(med, statusFilter) { onMedication(med.id) }
+                            }
                         }
                     }
                 }
                 val archived = emptyList<Medication>()
                 if (archived.isNotEmpty()) {
                     item {
-                        Row(Modifier.fillMaxWidth().clickable { showArchived = !showArchived }.padding(top = 22.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { showArchived = !showArchived }
+                                .padding(top = DS.space.section, bottom = DS.space.kicker),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             SectionLabel(stringResource(R.string.care_archived_count, archived.size)); Spacer(Modifier.width(5.dp))
                             Icon(if (showArchived) Icons.Default.ExpandMore else Icons.Default.ChevronRight, null, tint = DS.colors.ink3, modifier = Modifier.size(17.dp))
                         }
                     }
                     if (showArchived) item {
-                        GlassCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 3.dp)) {
-                            archived.forEachIndexed { index, med -> if (index > 0) RowDivider(); MedicationRow(med) { onMedication(med.id) } }
+                        SurfaceCard(Modifier.fillMaxWidth()) {
+                            archived.forEachIndexed { index, med ->
+                                if (index > 0) RowDivider()
+                                MedicationRow(med, TreatmentStatus.archived) { onMedication(med.id) }
+                            }
                         }
                     }
                 }
             }
         }
     }
-    if (showAddMode) ModalBottomSheet(
-        onDismissRequest = { showAddMode = false }, containerColor = DS.colors.bg3,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), dragHandle = { SheetDragHandle() },
-    ) {
-        Column(Modifier.padding(horizontal = 22.dp).padding(bottom = 30.dp)) {
-            Text(stringResource(R.string.care_what_adding), style = MaterialTheme.typography.titleLarge, color = DS.colors.ink, modifier = Modifier.appearFluidly(0))
-            Spacer(Modifier.height(15.dp))
-            ModeCard(Icons.Default.Description, DS.colors.violet, stringResource(R.string.care_mode_prescription), stringResource(R.string.care_mode_prescription_sub), Modifier.appearFluidly(1)) {
-                showAddMode = false; showPrescription = true
-            }
-            Spacer(Modifier.height(10.dp))
-            ModeCard(Icons.Default.Medication, DS.colors.mint, stringResource(R.string.care_mode_single), stringResource(R.string.care_mode_single_sub), Modifier.appearFluidly(2)) {
-                showAddMode = false; onAddMedication(null)
-            }
+    if (showAddMode) AppSheet({ showAddMode = false }, title = stringResource(R.string.care_what_adding)) {
+        ModeCard(Icons.Default.Description, DS.colors.violet, stringResource(R.string.care_mode_prescription), stringResource(R.string.care_mode_prescription_sub), Modifier.appearFluidly(1)) {
+            showAddMode = false; showPrescription = true
+        }
+        Spacer(Modifier.height(DS.space.card))
+        ModeCard(Icons.Default.Medication, DS.colors.mint, stringResource(R.string.care_mode_single), stringResource(R.string.care_mode_single_sub), Modifier.appearFluidly(2)) {
+            showAddMode = false; onAddMedication(null)
         }
     }
     if (showPrescription) PrescriptionEditor(null, onDismiss = { showPrescription = false }) { value, _ ->
@@ -156,51 +377,115 @@ fun CareScreen(
 }
 
 @Composable
-private fun ModeCard(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: androidx.compose.ui.graphics.Color, title: String, subtitle: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    GlassCard(modifier.fillMaxWidth(), radius = 21.dp, onClick = onClick, contentPadding = PaddingValues(16.dp)) {
+private fun ModeCard(icon: ImageVector, tint: Color, title: String, subtitle: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    GlassCard(modifier.fillMaxWidth(), radius = 24.dp, onClick = onClick, contentPadding = PaddingValues(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconTile(icon, tint, 46.dp); Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) { Text(title, color = DS.colors.ink, fontWeight = FontWeight.Bold); Text(subtitle, color = DS.colors.ink3, fontSize = 12.sp) }
-            Icon(Icons.Default.ChevronRight, null, tint = DS.colors.ink3)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, color = DS.colors.ink, style = DS.type.rowTitle)
+                Text(subtitle, color = DS.colors.ink2, style = DS.type.captionSmall)
+            }
+            Spacer(Modifier.width(10.dp)); Chevron()
         }
     }
 }
 
 @Composable
-private fun PrescriptionCard(repository: AppRepository, rx: Prescription, onClick: () -> Unit) {
+private fun PrescriptionCard(repository: AppRepository, rx: Prescription, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val effectiveStatus = rx.effectiveStatus()
-    GradientCard(Modifier.fillMaxWidth(), onClick = onClick) {
-        Column(Modifier.padding(20.dp)) {
-            Row { StatusPill(stringResource(effectiveStatus.titleRes()), when (effectiveStatus) { TreatmentStatus.active -> DS.colors.mint; TreatmentStatus.completed -> DS.colors.cyan; TreatmentStatus.archived -> DS.colors.ink3 }); Spacer(Modifier.weight(1f)); Icon(Icons.Default.ChevronRight, null, tint = DS.colors.ink2) }
-            Spacer(Modifier.height(20.dp))
-            Text(rx.name, style = MaterialTheme.typography.titleLarge, color = DS.colors.ink)
-            val count = repository.medicationsIn(rx.id).size
-            Text(listOf(rx.condition, rx.prescriber, pluralStringResource(R.plurals.care_medication_count, count, count)).filter { it.isNotBlank() }.joinToString(" · "),
-                color = DS.colors.ink3, fontSize = 12.sp)
+    val tint = statusTint(effectiveStatus)
+    val span = courseSpan(rx)
+    val count = repository.medicationsIn(rx.id).size
+    GradientCard(modifier.fillMaxWidth(), radius = 30.dp, onClick = onClick, wash = statusWash(effectiveStatus)) {
+        Column(Modifier.padding(DS.space.cardPadding)) {
+            Row {
+                IconTile(Icons.Default.Description, tint, 44.dp)
+                Spacer(Modifier.width(13.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(rx.name, color = DS.colors.ink, style = DS.type.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        listOf(rx.condition, rx.prescriber, pluralStringResource(R.plurals.care_medication_count, count, count))
+                            .filter { it.isNotBlank() }.joinToString(" · "),
+                        color = DS.colors.ink2, style = DS.type.caption, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Figure(span.figure.toString(), stringResource(R.string.progress_days_word), style = DS.type.figureSmall)
+            }
+            span.fraction?.let { Spacer(Modifier.height(15.dp)); ThinProgress(it, tint) }
+            Spacer(Modifier.height(15.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusPill(stringResource(effectiveStatus.titleRes()), tint)
+                Spacer(Modifier.weight(1f))
+                Chevron()
+            }
         }
     }
 }
 
 @Composable
-private fun MedicationRow(med: Medication, onClick: () -> Unit) {
+private fun MedicationRow(med: Medication, status: TreatmentStatus, onClick: () -> Unit) {
     val context = LocalContext.current
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-        MedicationIcon(med, 40.dp); Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
+    val c = DS.colors
+    val badgeTint = if (med.needsRefill) c.amberText else when (status) {
+        TreatmentStatus.active -> c.mint2
+        TreatmentStatus.completed -> c.cyanText
+        TreatmentStatus.archived -> c.ink3
+    }
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick)
+            .padding(horizontal = DS.space.rowPaddingH, vertical = DS.space.rowPaddingV),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MedicationIcon(med, 42.dp)
+        Spacer(Modifier.width(13.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(med.name, color = DS.colors.ink, fontWeight = FontWeight.Bold)
+                Text(med.name, color = c.ink, style = DS.type.rowTitleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (med.addedByScan) { Spacer(Modifier.width(8.dp)); ScannedBadge() }
             }
-            Text(listOfNotNull(med.strengthLabel, med.schedule.summary(context)).joinToString(" · "), color = DS.colors.ink3, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOfNotNull(
+                    med.strengthLabel, med.schedule.summary(context),
+                    // A low count moves out of this line entirely: with three
+                    // meal anchors in the summary it is the first thing the
+                    // single-line ellipsis eats.
+                    if (med.inventoryEnabled && !med.needsRefill) {
+                        stringResource(R.string.care_stock_left, prettyNumber(med.stock))
+                    } else null,
+                ).joinToString(" · "),
+                color = c.ink2, style = DS.type.captionSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
-        if (med.inventoryEnabled) {
-            Text(stringResource(R.string.care_stock_left, prettyNumber(med.stock)), color = if (med.needsRefill) DS.colors.amber else DS.colors.ink3, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.width(7.dp))
+        // The refill marker earns its own slot so the state reads as a shape as
+        // well as a colour — the badge beside it still says "Active".
+        if (med.needsRefill) {
+            Spacer(Modifier.width(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Default.ErrorOutline,
+                    stringResource(R.string.notif_title_running_low, med.name),
+                    Modifier.size(14.dp), tint = c.amberText,
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    stringResource(R.string.care_stock_left, prettyNumber(med.stock)),
+                    color = c.amberText, style = DS.type.captionSmall, maxLines = 1,
+                )
+            }
         }
-        if (med.needsRefill) Icon(Icons.Default.Inventory2, null, tint = DS.colors.amber, modifier = Modifier.size(17.dp))
-        Spacer(Modifier.width(7.dp)); Icon(Icons.Default.ChevronRight, null, tint = DS.colors.ink3, modifier = Modifier.size(19.dp))
+        Spacer(Modifier.width(10.dp))
+        BadgePill(
+            if (med.schedule.kind == ScheduleKind.asNeeded) stringResource(R.string.detail_as_needed)
+            else stringResource(status.titleRes()),
+            badgeTint,
+        )
+        Spacer(Modifier.width(8.dp))
+        Chevron()
     }
 }
+
+// ─────────────────────────── Medication detail ───────────────────────────
 
 @Composable
 fun MedicationDetailScreen(repository: AppRepository, medicationId: String, onBack: () -> Unit, onEdit: () -> Unit) {
@@ -217,61 +502,158 @@ fun MedicationDetailScreen(repository: AppRepository, medicationId: String, onBa
     val nextDose = remember(repository.data, med.id) { repository.nextDoseFor(med.id) }
     val medicationStatus = med.effectiveStatus(repository.prescription(med.prescriptionID))
     ScreenBackground {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp)) {
+        LazyColumn(
+            Modifier.fillMaxSize().screenIn(),
+            contentPadding = PaddingValues(horizontal = DS.space.gutter, vertical = 12.dp),
+        ) {
             item {
                 Spacer(Modifier.statusBarsPadding().height(1.dp))
-                DetailTopBar(med.name, onBack, onEdit)
-                Spacer(Modifier.height(15.dp))
-                GradientCard(Modifier.fillMaxWidth().appearFluidly(0)) {
-                    Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                        MedicationIcon(med, 66.dp); Spacer(Modifier.width(16.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(med.name, style = MaterialTheme.typography.headlineMedium, color = DS.colors.ink)
-                            Text(listOfNotNull(med.strengthLabel, med.form.title(context)).joinToString(" · "), color = DS.colors.ink2)
-                            Spacer(Modifier.height(7.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                StatusPill(stringResource(medicationStatus.titleRes()), when (medicationStatus) { TreatmentStatus.active -> DS.colors.mint; TreatmentStatus.completed -> DS.colors.cyan; TreatmentStatus.archived -> DS.colors.ink3 })
-                                if (med.addedByScan) { Spacer(Modifier.width(8.dp)); ScannedBadge() }
-                            }
+                DetailTopBar(onBack, onEdit)
+                Spacer(Modifier.height(20.dp))
+                Row(Modifier.fillMaxWidth().appearFluidly(0), verticalAlignment = Alignment.CenterVertically) {
+                    MedicationIcon(med, 60.dp)
+                    Spacer(Modifier.width(15.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TwoToneTitle(med.name, med.strengthLabel)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            StatusPill(
+                                listOfNotNull(stringResource(medicationStatus.titleRes()), med.form.title(context)).joinToString(" · "),
+                                statusTint(medicationStatus),
+                            )
+                            if (med.addedByScan) { Spacer(Modifier.width(8.dp)); ScannedBadge() }
                         }
                     }
                 }
             }
-            nextDose?.let { next -> item { DetailSection(stringResource(R.string.detail_next_dose)) {
-                SettingsRow(Icons.Default.Schedule, DS.colors.mint, TimeOfDay.fromEpoch(next.time).label(context), formatWeekdayDate(next.time))
-                RowDivider(); SettingsRow(Icons.Default.CheckCircle, DS.colors.mint, stringResource(R.string.action_take_now), med.doseLabel(context), onClick = { logDose = next })
-            } } }
+            nextDose?.let { next -> item {
+                Kicker(stringResource(R.string.detail_next_dose))
+                GradientCard(Modifier.fillMaxWidth().appearFluidly(1)) {
+                    Column(Modifier.padding(DS.space.cardPadding)) {
+                        val (hour, minutes, marker) = clockParts(formatTime(context, next.time))
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                            Text(hour, Modifier.alignByBaseline(), color = DS.colors.ink, style = DS.type.hero)
+                            if (minutes.isNotEmpty()) Text(minutes, Modifier.alignByBaseline(), color = DS.colors.ink2, style = DS.type.body)
+                            if (marker.isNotEmpty()) {
+                                Spacer(Modifier.width(3.dp))
+                                Text(marker.uppercase(), Modifier.alignByBaseline(), color = DS.colors.ink2, style = DS.type.kickerSmall)
+                            }
+                            Spacer(Modifier.weight(1f))
+                            AccentPillButton(stringResource(R.string.action_take_now), { logDose = next })
+                        }
+                        Spacer(Modifier.height(17.dp))
+                        HorizontalDivider(color = DS.colors.divider)
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            listOf(formatWeekdayDate(next.time), med.doseLabel(context)).joinToString(" · "),
+                            color = DS.colors.ink2, style = DS.type.bodySmall,
+                        )
+                    }
+                }
+            } }
             if (nextDose == null && med.schedule.kind == ScheduleKind.asNeeded && medicationStatus == TreatmentStatus.active) item {
-                DetailSection(stringResource(R.string.detail_as_needed)) {
-                    SettingsRow(Icons.Default.CheckCircle, DS.colors.mint, stringResource(R.string.action_take_now), med.doseLabel(context), onClick = { showAsNeeded = true })
+                Kicker(stringResource(R.string.detail_as_needed))
+                GradientCard(Modifier.fillMaxWidth().appearFluidly(1)) {
+                    Row(Modifier.fillMaxWidth().padding(DS.space.cardPadding), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(stringResource(R.string.action_take_now), color = DS.colors.ink, style = DS.type.title)
+                            Text(med.doseLabel(context), color = DS.colors.ink2, style = DS.type.bodySmall)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        AccentPillButton(stringResource(R.string.action_take), { showAsNeeded = true })
+                    }
                 }
             }
-            item { DetailSection(stringResource(R.string.detail_schedule)) {
-                SettingsRow(Icons.Default.Schedule, DS.colors.mint, med.schedule.summary(context), med.schedule.frequencySummary(context))
-                RowDivider(); SettingsRow(Icons.Default.Medication, DS.colors.cyan, med.doseLabel(context), stringResource(R.string.detail_amount_per_dose))
-                if (med.instructions.isNotBlank()) { RowDivider(); SettingsRow(Icons.Default.Notes, DS.colors.violet, med.instructions) }
-            } }
-            item { DetailSection(stringResource(R.string.detail_supply)) {
-                if (med.inventoryEnabled) SettingsRow(Icons.Default.Inventory2, if (med.needsRefill) DS.colors.amber else DS.colors.mint,
-                    stringResource(R.string.detail_supply_remaining, prettyNumber(med.stock)),
-                    med.daysOfStockRemaining?.let { stringResource(R.string.detail_supply_alert_days, prettyNumber(med.refillReminderThreshold), it) }
-                        ?: stringResource(R.string.detail_supply_alert, prettyNumber(med.refillReminderThreshold)),
-                    onClick = { showRefill = true }) { Text(stringResource(R.string.detail_refill), color = DS.colors.mint, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
-                else SettingsRow(Icons.Default.Inventory2, DS.colors.ink3, stringResource(R.string.detail_supply_untracked), stringResource(R.string.detail_supply_enable))
-            } }
-            val history = repository.logs.filter { it.medicationID == med.id }.sortedByDescending { it.actedAt }.take(10)
-            if (history.isNotEmpty()) item { DetailSection(stringResource(R.string.detail_recent_history)) {
-                history.forEachIndexed { index, log ->
-                    if (index > 0) RowDivider()
-                    SettingsRow(if (log.status == DoseStatus.taken) Icons.Default.CheckCircle else Icons.Default.RemoveCircle,
-                        if (log.status == DoseStatus.taken) DS.colors.mint else DS.colors.amber,
-                        if (log.isAsNeeded) stringResource(R.string.detail_history_as_needed) else stringResource(doseStatusRes(log.status)),
-                        formatWeekdayDate(log.actedAt) + " · " + formatTime(context, log.actedAt))
-                }
-                RowDivider(); SettingsRow(Icons.Default.List, DS.colors.cyan, stringResource(R.string.detail_view_medication_logs), stringResource(R.string.detail_view_medication_logs_sub), onClick = { showLogs = true })
-            } }
             item {
-                Spacer(Modifier.height(18.dp))
+                Kicker(stringResource(R.string.detail_schedule))
+                SurfaceCard(Modifier.fillMaxWidth().appearFluidly(2)) {
+                    val specs = med.schedule.resolvedDoses
+                    if (specs.isEmpty()) {
+                        // Interval and as-needed rhythms have no fixed slots to list.
+                        DetailRow(
+                            med.schedule.summary(context), icon = Icons.Default.Schedule, tint = DS.colors.mint,
+                            subtitle = med.schedule.frequencySummary(context), value = med.doseLabel(context),
+                        )
+                    } else {
+                        // `DoseSpec.time` is only the clock time captured when the
+                        // schedule was last saved; the engine throws it away for an
+                        // anchored dose and re-resolves against the current meal
+                        // times, so the row resolves too rather than contradicting
+                        // the alarm the user will actually get.
+                        val mealTimes = repository.mealTimes
+                        specs.map { it to it.firingTime(mealTimes) }
+                            .sortedBy { (_, firing) -> firing.totalMinutes }
+                            .forEachIndexed { index, (spec, firing) ->
+                                if (index > 0) RowDivider()
+                                DetailRow(
+                                    firing.label(context),
+                                    icon = slotIconFor(firing.hour), tint = slotTint(firing.hour),
+                                    subtitle = spec.anchor?.label(context) ?: stringResource(R.string.anchor_fixed_time),
+                                    value = stringResource(R.string.amount_with_unit, prettyNumber(spec.amount), med.form.unitName(context, spec.amount)),
+                                )
+                            }
+                        RowDivider()
+                        DetailRow(
+                            med.schedule.frequencySummary(context), icon = Icons.Default.Repeat,
+                            subtitle = stringResource(R.string.detail_amount_per_dose), value = med.doseLabel(context),
+                        )
+                    }
+                    if (med.instructions.isNotBlank()) {
+                        RowDivider()
+                        DetailRow(med.instructions, icon = Icons.Default.Notes, tint = DS.colors.violet)
+                    }
+                }
+            }
+            item {
+                Kicker(stringResource(R.string.detail_supply))
+                if (med.inventoryEnabled) {
+                    // The model never stores a pack size, so the meter has no true
+                    // full mark: it reads against four times the refill threshold,
+                    // which puts the alert line at a quarter full.
+                    val full = (med.refillReminderThreshold * 4).coerceAtLeast(1.0)
+                    GlassCard(Modifier.fillMaxWidth().appearFluidly(3), contentPadding = PaddingValues(DS.space.cardPadding)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                            Figure(prettyNumber(med.stock), med.form.unitName(context, med.stock))
+                            Spacer(Modifier.weight(1f))
+                            GhostButton(stringResource(R.string.detail_refill), { showRefill = true })
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        ThinProgress((med.stock / full).toFloat(), if (med.needsRefill) DS.colors.amber else DS.colors.mint)
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            med.daysOfStockRemaining?.let { stringResource(R.string.detail_supply_alert_days, prettyNumber(med.refillReminderThreshold), it) }
+                                ?: stringResource(R.string.detail_supply_alert, prettyNumber(med.refillReminderThreshold)),
+                            color = DS.colors.ink2, style = DS.type.captionSmall,
+                        )
+                    }
+                } else SurfaceCard(Modifier.fillMaxWidth().appearFluidly(3)) {
+                    DetailRow(
+                        stringResource(R.string.detail_supply_untracked), icon = Icons.Default.Inventory2,
+                        tint = DS.colors.ink3, subtitle = stringResource(R.string.detail_supply_enable),
+                    )
+                }
+            }
+            val history = repository.logs.filter { it.medicationID == med.id }.sortedByDescending { it.actedAt }.take(10)
+            if (history.isNotEmpty()) item {
+                Kicker(stringResource(R.string.detail_recent_history))
+                SurfaceCard(Modifier.fillMaxWidth().appearFluidly(4)) {
+                    history.forEachIndexed { index, log ->
+                        if (index > 0) RowDivider()
+                        LogRow(
+                            if (log.status == DoseStatus.taken) DS.colors.mint else DS.colors.amber,
+                            if (log.isAsNeeded) stringResource(R.string.detail_history_as_needed) else stringResource(doseStatusRes(log.status)),
+                            formatWeekdayDate(log.actedAt) + " · " + formatTime(context, log.actedAt),
+                        )
+                    }
+                    RowDivider()
+                    DetailRow(
+                        stringResource(R.string.detail_view_medication_logs),
+                        subtitle = stringResource(R.string.detail_view_medication_logs_sub),
+                        onClick = { showLogs = true },
+                    )
+                }
+            }
+            item {
+                Spacer(Modifier.height(DS.space.section))
                 GhostButton(
                     stringResource(if (med.isArchived) R.string.detail_restore_medication else R.string.detail_archive_medication),
                     onClick = { if (med.isArchived) repository.archiveMedication(med.id, false) else confirmArchive = true },
@@ -306,6 +688,8 @@ fun MedicationDetailScreen(repository: AppRepository, medicationId: String, onBa
     if (showAsNeeded) AsNeededSheet(repository, med) { showAsNeeded = false }
     if (showLogs) LogsDialog(stringResource(R.string.logs_title, med.name), repository.logs.filter { it.medicationID == med.id }.sortedByDescending { it.actedAt }, repository, { showLogs = false })
 }
+
+// ─────────────────────────── Prescription detail ───────────────────────────
 
 @Composable
 fun PrescriptionDetailScreen(
@@ -343,47 +727,110 @@ fun PrescriptionDetailScreen(
     val rxOnTime = takenLogs.takeIf { it.isNotEmpty() }?.let {
         DoseEngine.onTimeRate(it, progressSettings.onTimeWindowMinutes, progressStart)
     }
+    val tint = statusTint(effectiveStatus)
+    val span = courseSpan(rx)
     ScreenBackground {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp)) {
-            item { Spacer(Modifier.statusBarsPadding().height(1.dp)); DetailTopBar(rx.name, onBack) { edit = true }; Spacer(Modifier.height(15.dp)) }
+        LazyColumn(
+            Modifier.fillMaxSize().screenIn(),
+            contentPadding = PaddingValues(horizontal = DS.space.gutter, vertical = 12.dp),
+        ) {
             item {
-                GradientCard(Modifier.fillMaxWidth().appearFluidly(0)) {
-                    Column(Modifier.padding(21.dp)) {
-                        StatusPill(stringResource(R.string.status_treatment, stringResource(effectiveStatus.titleRes())), when (effectiveStatus) { TreatmentStatus.active -> DS.colors.mint; TreatmentStatus.completed -> DS.colors.cyan; TreatmentStatus.archived -> DS.colors.ink3 }); Spacer(Modifier.height(18.dp))
-                        Text(rx.name, style = MaterialTheme.typography.headlineMedium, color = DS.colors.ink)
-                        if (rx.condition.isNotBlank()) Text(rx.condition, color = DS.colors.ink2)
-                        if (rx.prescriber.isNotBlank()) Text(stringResource(R.string.rx_prescribed_by, rx.prescriber), color = DS.colors.ink3, fontSize = 12.sp)
-                        if (rx.facility.isNotBlank()) Text(rx.facility, color = DS.colors.ink3, fontSize = 12.sp)
-                        if (rx.contact.isNotBlank()) Text(rx.contact, color = DS.colors.ink3, fontSize = 12.sp)
-                        Text(
-                            rx.endDate?.let { stringResource(R.string.rx_period_range, formatMediumDate(rx.startDate), formatMediumDate(it)) }
-                                ?: stringResource(R.string.rx_period_ongoing, formatMediumDate(rx.startDate)),
-                            color = DS.colors.ink3, fontSize = 12.sp,
-                        )
+                Spacer(Modifier.statusBarsPadding().height(1.dp))
+                DetailTopBar(onBack) { edit = true }
+                Spacer(Modifier.height(20.dp))
+                Row(Modifier.fillMaxWidth().appearFluidly(0), verticalAlignment = Alignment.CenterVertically) {
+                    IconTile(Icons.Default.Description, tint, 60.dp)
+                    Spacer(Modifier.width(15.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TwoToneTitle(rx.name, rx.condition.takeIf { it.isNotBlank() })
+                        StatusPill(stringResource(R.string.status_treatment, stringResource(effectiveStatus.titleRes())), tint)
                     }
                 }
             }
-            item { SectionLabel(stringResource(R.string.care_section_medications), Modifier.padding(top = 24.dp, bottom = 10.dp)) }
             item {
-                GlassCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 3.dp)) {
-                    medications.forEachIndexed { index, med -> if (index > 0) RowDivider(); MedicationRow(med) { onMedication(med.id) } }
-                    if (medications.isNotEmpty()) RowDivider()
-                    SettingsRow(Icons.Default.Add, DS.colors.mint, stringResource(R.string.rx_add_medication), stringResource(if (!isPro && repository.activeMedications.isNotEmpty()) R.string.rx_add_medication_locked else R.string.rx_add_medication_sub), onClick = { if (!isPro && repository.activeMedications.isNotEmpty()) onAddMedication() else addMenu = true })
+                Spacer(Modifier.height(DS.space.section))
+                GradientCard(Modifier.fillMaxWidth().appearFluidly(1), radius = 30.dp, wash = statusWash(effectiveStatus)) {
+                    Column(Modifier.padding(DS.space.cardPadding)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                            Figure(span.figure.toString(), stringResource(R.string.progress_days_word))
+                            Spacer(Modifier.weight(1f))
+                            StatusPill(
+                                pluralStringResource(R.plurals.care_medication_count, medications.size, medications.size),
+                                tint,
+                            )
+                        }
+                        span.fraction?.let { Spacer(Modifier.height(15.dp)); ThinProgress(it, tint) }
+                        Spacer(Modifier.height(17.dp))
+                        HorizontalDivider(color = DS.colors.divider)
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            rx.endDate?.let { stringResource(R.string.rx_period_range, formatMediumDate(rx.startDate), formatMediumDate(it)) }
+                                ?: stringResource(R.string.rx_period_ongoing, formatMediumDate(rx.startDate)),
+                            color = DS.colors.ink2, style = DS.type.bodySmall,
+                        )
+                        val contacts = listOf(
+                            rx.prescriber.takeIf { it.isNotBlank() }?.let { stringResource(R.string.rx_prescribed_by, it) },
+                            rx.facility.takeIf { it.isNotBlank() },
+                            rx.contact.takeIf { it.isNotBlank() },
+                        ).filterNotNull()
+                        if (contacts.isNotEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(contacts.joinToString(" · "), color = DS.colors.ink3, style = DS.type.captionSmall)
+                        }
+                    }
                 }
             }
-            item { DetailSection(stringResource(R.string.rx_progress_and_logs)) {
-                SettingsRow(Icons.Default.BarChart, DS.colors.cyan,
-                    if (rxStats.decided == 0) stringResource(R.string.rx_no_decided)
-                    else stringResource(R.string.rx_adherence, formatPercent((rxStats.ratio * 100).toInt())),
-                    stringResource(R.string.rx_counts, rxStats.taken, rxStats.skipped, rxStats.missed))
-                RowDivider(); SettingsRow(Icons.Default.Timer, DS.colors.violet,
-                    rxOnTime?.let { stringResource(R.string.rx_on_time, formatPercent((it * 100).toInt())) } ?: stringResource(R.string.rx_no_taken),
-                    stringResource(R.string.rx_within_window, progressSettings.onTimeWindowMinutes))
-                RowDivider(); SettingsRow(Icons.Default.List, DS.colors.mint, stringResource(R.string.rx_view_logs), stringResource(R.string.rx_view_logs_sub), onClick = { showLogs = true })
-            } }
-            if (rx.notes.isNotBlank()) item { DetailSection(stringResource(R.string.rx_notes)) { Text(rx.notes, Modifier.padding(16.dp), color = DS.colors.ink2) } }
+            item { Kicker(stringResource(R.string.care_section_medications)) }
             item {
-                Spacer(Modifier.height(22.dp))
+                SurfaceCard(Modifier.fillMaxWidth().appearFluidly(2)) {
+                    medications.forEachIndexed { index, med ->
+                        if (index > 0) RowDivider()
+                        MedicationRow(med, med.effectiveStatus(rx)) { onMedication(med.id) }
+                    }
+                    if (medications.isNotEmpty()) RowDivider()
+                    DetailRow(
+                        stringResource(R.string.rx_add_medication), icon = Icons.Default.Add, tint = DS.colors.mint,
+                        subtitle = stringResource(if (!isPro && repository.activeMedications.isNotEmpty()) R.string.rx_add_medication_locked else R.string.rx_add_medication_sub),
+                        onClick = { if (!isPro && repository.activeMedications.isNotEmpty()) onAddMedication() else addMenu = true },
+                    )
+                }
+            }
+            item {
+                Kicker(stringResource(R.string.rx_progress_and_logs))
+                Row(Modifier.fillMaxWidth().appearFluidly(3), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MetricTile(DS.colors.mint, rxStats.taken.toString(), null, stringResource(R.string.state_taken), Modifier.weight(1f))
+                    MetricTile(DS.colors.amber, rxStats.skipped.toString(), null, stringResource(R.string.state_skipped), Modifier.weight(1f))
+                    MetricTile(DS.colors.coral, rxStats.missed.toString(), null, stringResource(R.string.state_missed), Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(DS.space.card))
+                SurfaceCard(Modifier.fillMaxWidth().appearFluidly(4)) {
+                    DetailRow(
+                        if (rxStats.decided == 0) stringResource(R.string.rx_no_decided)
+                        else stringResource(R.string.rx_adherence, formatPercent((rxStats.ratio * 100).toInt())),
+                        icon = Icons.Default.BarChart, tint = DS.colors.cyan,
+                        subtitle = stringResource(R.string.rx_counts, rxStats.taken, rxStats.skipped, rxStats.missed),
+                    )
+                    RowDivider()
+                    DetailRow(
+                        rxOnTime?.let { stringResource(R.string.rx_on_time, formatPercent((it * 100).toInt())) } ?: stringResource(R.string.rx_no_taken),
+                        icon = Icons.Default.Timer, tint = DS.colors.violet,
+                        subtitle = stringResource(R.string.rx_within_window, progressSettings.onTimeWindowMinutes),
+                    )
+                    RowDivider()
+                    DetailRow(
+                        stringResource(R.string.rx_view_logs), subtitle = stringResource(R.string.rx_view_logs_sub),
+                        onClick = { showLogs = true },
+                    )
+                }
+            }
+            if (rx.notes.isNotBlank()) item {
+                Kicker(stringResource(R.string.rx_notes))
+                GlassCard(Modifier.fillMaxWidth().appearFluidly(5), contentPadding = PaddingValues(DS.space.cardPadding)) {
+                    Text(rx.notes, color = DS.colors.ink2, style = DS.type.body)
+                }
+            }
+            item {
+                Spacer(Modifier.height(DS.space.section))
                 when (effectiveStatus) {
                     TreatmentStatus.active -> {
                         GhostButton(stringResource(R.string.rx_mark_complete), { pendingStatus = TreatmentStatus.completed }, Modifier.fillMaxWidth(), leading = Icons.Default.CheckCircle)
@@ -437,57 +884,55 @@ fun PrescriptionDetailScreen(
         cancelText = stringResource(R.string.action_cancel),
         onConfirm = { repository.deletePrescription(rx.id); onBack() }, onDismiss = { delete = false },
     )
-    if (addMenu) ModalBottomSheet(
-        onDismissRequest = { addMenu = false }, containerColor = DS.colors.bg3,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), dragHandle = { SheetDragHandle() },
-    ) {
-        Column(Modifier.padding(horizontal = 22.dp).padding(bottom = 30.dp)) {
-            Text(stringResource(R.string.rx_add_medication), style = MaterialTheme.typography.titleLarge, color = DS.colors.ink)
-            Spacer(Modifier.height(10.dp))
-            GlassCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 3.dp)) {
-                SettingsRow(Icons.Default.Add, DS.colors.mint, stringResource(R.string.rx_add_new_medication), stringResource(R.string.rx_add_new_medication_sub), onClick = { addMenu = false; onAddMedication() })
-                RowDivider()
-                SettingsRow(Icons.Default.Link, DS.colors.cyan, stringResource(R.string.rx_add_existing), stringResource(R.string.rx_add_existing_sub), onClick = { addMenu = false; chooseExisting = true })
-            }
+    if (addMenu) AppSheet({ addMenu = false }, title = stringResource(R.string.rx_add_medication)) {
+        SurfaceCard(Modifier.fillMaxWidth()) {
+            DetailRow(
+                stringResource(R.string.rx_add_new_medication), icon = Icons.Default.Add, tint = DS.colors.mint,
+                subtitle = stringResource(R.string.rx_add_new_medication_sub),
+                onClick = { addMenu = false; onAddMedication() },
+            )
+            RowDivider()
+            DetailRow(
+                stringResource(R.string.rx_add_existing), icon = Icons.Default.Link, tint = DS.colors.cyan,
+                subtitle = stringResource(R.string.rx_add_existing_sub),
+                onClick = { addMenu = false; chooseExisting = true },
+            )
         }
     }
-    if (chooseExisting) ModalBottomSheet(
-        onDismissRequest = { chooseExisting = false }, containerColor = DS.colors.bg3,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), dragHandle = { SheetDragHandle() },
-    ) {
+    if (chooseExisting) AppSheet({ chooseExisting = false }, title = stringResource(R.string.rx_add_existing)) {
         val standalone = repository.medications.filter { it.prescriptionID == null }
-        Column(Modifier.padding(horizontal = 22.dp).padding(bottom = 30.dp)) {
-            Text(stringResource(R.string.rx_add_existing), style = MaterialTheme.typography.titleLarge, color = DS.colors.ink)
-            Spacer(Modifier.height(10.dp))
-            if (standalone.isEmpty()) Text(stringResource(R.string.rx_no_standalone), color = DS.colors.ink3, modifier = Modifier.padding(vertical = 20.dp))
-            else GlassCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 3.dp)) {
-                standalone.forEachIndexed { index, med ->
-                    if (index > 0) RowDivider()
-                    SettingsRow(Icons.Default.Medication, DS.colors.mint, med.name, med.strengthLabel, onClick = { repository.linkMedication(med.id, rx.id); chooseExisting = false })
-                }
+        if (standalone.isEmpty()) Text(
+            stringResource(R.string.rx_no_standalone), Modifier.padding(vertical = 20.dp),
+            color = DS.colors.ink3, style = DS.type.body,
+        )
+        else SurfaceCard(Modifier.fillMaxWidth()) {
+            standalone.forEachIndexed { index, med ->
+                if (index > 0) RowDivider()
+                DetailRow(
+                    med.name, icon = Icons.Default.Medication, tint = DS.colors.mint,
+                    subtitle = med.strengthLabel,
+                    onClick = { repository.linkMedication(med.id, rx.id); chooseExisting = false },
+                )
             }
         }
     }
     if (showLogs) LogsDialog(stringResource(R.string.logs_title, rx.name), repository.logsForPrescription(rx.id), repository, { showLogs = false })
 }
 
+/**
+ * The detail header: two circular buttons and nothing between them. The screen
+ * names itself in the display line below, so a bar title would say it twice.
+ */
 @Composable
-private fun DetailTopBar(title: String, onBack: () -> Unit, onEdit: () -> Unit) {
-    ScreenTopBar(
-        title = title,
-        leadingIcon = Icons.Default.ArrowBack, leadingDescription = stringResource(R.string.action_back), onLeading = onBack,
-        trailingIcon = Icons.Default.Edit, trailingDescription = stringResource(R.string.action_edit), onTrailing = onEdit,
-        trailingTint = DS.colors.mint,
-        modifier = Modifier.fillMaxWidth(),
-    )
+private fun DetailTopBar(onBack: () -> Unit, onEdit: () -> Unit) {
+    Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+        RoundIconButton(Icons.Default.ArrowBack, stringResource(R.string.action_back), onBack)
+        Spacer(Modifier.weight(1f))
+        RoundIconButton(Icons.Default.Edit, stringResource(R.string.action_edit), onEdit)
+    }
 }
 
-@Composable
-private fun DetailSection(label: String, content: @Composable ColumnScope.() -> Unit) {
-    Column { SectionLabel(label, Modifier.padding(top = 24.dp, bottom = 10.dp)); GlassCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 3.dp), content = content) }
-}
+// ─────────────────────────── Sheets ───────────────────────────
 
 @Composable
 fun PrescriptionEditor(
@@ -515,15 +960,21 @@ fun PrescriptionEditor(
             item { MediTickTextField(facility, { facility = it }, placeholder = stringResource(R.string.rx_field_facility), singleLine = true, modifier = Modifier.fillMaxWidth()) }
             item { MediTickTextField(contact, { contact = it }, placeholder = stringResource(R.string.rx_field_contact), singleLine = true, modifier = Modifier.fillMaxWidth()) }
             item { GhostButton(stringResource(R.string.rx_start, formatMediumDate(startDate)), { showDatePicker(context, startDate) { startDate = it; if (endDate < it) endDate = it } }, Modifier.fillMaxWidth(), leading = Icons.Default.CalendarMonth) }
-            item { Row(verticalAlignment = Alignment.CenterVertically) { Text(stringResource(R.string.rx_ongoing), Modifier.weight(1f), color = DS.colors.ink, fontWeight = FontWeight.Bold); Switch(ongoing, { ongoing = it }) } }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.rx_ongoing), Modifier.weight(1f), color = DS.colors.ink, style = DS.type.rowTitleSmall)
+                    MTToggle(ongoing, { ongoing = it })
+                }
+            }
             if (!ongoing) item { GhostButton(stringResource(R.string.rx_end, formatMediumDate(endDate)), { showDatePicker(context, endDate) { endDate = it.coerceAtLeast(startDate) } }, Modifier.fillMaxWidth(), leading = Icons.Default.EventBusy) }
             if (existing != null && linkedMedicationCount > 0) item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(pluralStringResource(R.plurals.rx_update_linked, linkedMedicationCount, linkedMedicationCount), color = DS.colors.ink)
-                        Text(stringResource(R.string.rx_apply_dates), color = DS.colors.ink3, fontSize = 11.sp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(pluralStringResource(R.plurals.rx_update_linked, linkedMedicationCount, linkedMedicationCount), color = DS.colors.ink, style = DS.type.rowTitleSmall)
+                        Text(stringResource(R.string.rx_apply_dates), color = DS.colors.ink3, style = DS.type.captionSmall)
                     }
-                    Switch(updateLinkedDates, { updateLinkedDates = it })
+                    Spacer(Modifier.width(12.dp))
+                    MTToggle(updateLinkedDates, { updateLinkedDates = it })
                 }
             }
             item { MediTickTextField(notes, { notes = it }, placeholder = stringResource(R.string.rx_field_notes), minLines = 2, modifier = Modifier.fillMaxWidth()) }
@@ -549,7 +1000,10 @@ fun LogDoseDialog(repository: AppRepository, dose: ScheduledDose, onDismiss: () 
     var note by remember(dose.id) { mutableStateOf("") }
     val haptics = rememberHaptics()
     AppSheet(onDismiss, title = stringResource(R.string.dose_log_title)) {
-        Text(stringResource(R.string.today_dose_line, dose.medication.name, dose.medication.doseLabel(context)), color = DS.colors.ink2)
+        Text(
+            stringResource(R.string.today_dose_line, dose.medication.name, dose.medication.doseLabel(context)),
+            color = DS.colors.ink2, style = DS.type.body,
+        )
         Spacer(Modifier.height(14.dp))
         GhostButton(stringResource(R.string.dose_logged_time, formatTime(context, actedAt)), {
             val calendar = Calendar.getInstance().apply { timeInMillis = actedAt }
@@ -560,7 +1014,7 @@ fun LogDoseDialog(repository: AppRepository, dose: ScheduledDose, onDismiss: () 
         Spacer(Modifier.height(10.dp))
         MediTickTextField(note, { note = it }, placeholder = stringResource(R.string.dose_note_optional), modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(18.dp))
-        PrimaryButton(stringResource(R.string.action_take), { haptics.success(); repository.logDose(dose, DoseStatus.taken, actedAt, note); onDismiss() }, Modifier.fillMaxWidth(), leading = Icons.Default.Check)
+        PrimaryButton(stringResource(R.string.action_take), { haptics.success(); repository.logDose(dose, DoseStatus.taken, actedAt, note); onDismiss() }, Modifier.fillMaxWidth(), leading = Icons.Default.Check, tone = ButtonTone.Accent)
         Spacer(Modifier.height(10.dp))
         GhostButton(stringResource(R.string.action_skip), { repository.logDose(dose, DoseStatus.skipped, actedAt, note); onDismiss() }, Modifier.fillMaxWidth(), leading = Icons.Default.RemoveCircleOutline, tint = DS.colors.amber, borderTint = DS.colors.amber.copy(.3f), fillTint = DS.colors.amber.copy(.1f))
     }
@@ -570,24 +1024,22 @@ fun LogDoseDialog(repository: AppRepository, dose: ScheduledDose, onDismiss: () 
 fun LogsDialog(title: String, logs: List<DoseLog>, repository: AppRepository, onDismiss: () -> Unit) {
     val context = LocalContext.current
     AppSheet(onDismiss, title = title) {
-        if (logs.isEmpty()) Text(stringResource(R.string.logs_empty), color = DS.colors.ink3)
-        else GlassCard(Modifier.fillMaxWidth().weight(1f, fill = false), contentPadding = PaddingValues(vertical = 3.dp)) {
+        if (logs.isEmpty()) Text(stringResource(R.string.logs_empty), color = DS.colors.ink3, style = DS.type.body)
+        else SurfaceCard(Modifier.fillMaxWidth().weight(1f, fill = false)) {
             LazyColumn {
                 items(logs, key = { it.id }) { log ->
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(if (log.status == DoseStatus.taken) Icons.Default.CheckCircle else Icons.Default.RemoveCircle, null, tint = if (log.status == DoseStatus.taken) DS.colors.mint else DS.colors.amber)
-                        Spacer(Modifier.width(11.dp)); Column(Modifier.weight(1f)) {
-                            Text(repository.medication(log.medicationID)?.name ?: stringResource(R.string.progress_generic_medication), color = DS.colors.ink, fontWeight = FontWeight.Bold)
-                            Text(
-                                stringResource(
-                                    R.string.log_row,
-                                    stringResource(doseStatusRes(log.status)),
-                                    formatShortDate(log.actedAt) + " " + formatTime(context, log.actedAt),
-                                ),
-                                color = DS.colors.ink3, fontSize = 12.sp,
-                            )
+                    LogRow(
+                        if (log.status == DoseStatus.taken) DS.colors.mint else DS.colors.amber,
+                        repository.medication(log.medicationID)?.name ?: stringResource(R.string.progress_generic_medication),
+                        stringResource(
+                            R.string.log_row,
+                            stringResource(doseStatusRes(log.status)),
+                            formatShortDate(log.actedAt) + " " + formatTime(context, log.actedAt),
+                        ),
+                    ) {
+                        IconButton({ repository.deleteLog(log.id) }, Modifier.size(30.dp)) {
+                            Icon(Icons.Default.DeleteOutline, stringResource(R.string.progress_delete_log), tint = DS.colors.ink3, modifier = Modifier.size(17.dp))
                         }
-                        IconButton({ repository.deleteLog(log.id) }) { Icon(Icons.Default.DeleteOutline, stringResource(R.string.progress_delete_log), tint = DS.colors.ink3) }
                     }
                 }
             }

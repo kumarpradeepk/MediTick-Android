@@ -570,6 +570,8 @@
     <string name="settings_notif_permission_sub">Toque para permitir os lembretes</string>
     <string name="settings_notif_status">Status das notificações</string>
     <string name="settings_notif_status_sub">Abrir os ajustes de notificações do Android</string>
+    <string name="settings_notif_status_off_sub">As notificações estão bloqueadas — nenhum lembrete chega até você. Toque para reativá-las.</string>
+    <string name="settings_notif_status_off_badge">Desativadas</string>
     <string name="settings_dose_reminders">Lembretes de dose</string>
     <string name="settings_dose_reminders_sub">Uma notificação a cada dose</string>
     <string name="settings_follow_up">Lembrete de reforço</string>
@@ -605,6 +607,19 @@
     <string name="settings_erase_sub">Todos os medicamentos, planos e registros</string>
     <string name="settings_erase_title">Apagar tudo?</string>
     <string name="settings_erase_body">Isso exclui permanentemente todos os medicamentos, receitas e o histórico deste aparelho.</string>
+    <string name="settings_import_confirm_title">Substituir tudo?</string>
+    <string name="settings_import_confirm_body">A importação substitui o que está neste aparelho — %1$s e %2$s — pelo conteúdo do backup. Não dá para desfazer.</string>
+    <string name="settings_import_confirm_action">Substituir meus dados</string>
+    <plurals name="settings_import_confirm_medications">
+        <item quantity="one">%1$d medicamento</item>
+        <item quantity="many">%1$d medicamentos</item>
+        <item quantity="other">%1$d medicamentos</item>
+    </plurals>
+    <plurals name="settings_import_confirm_logs">
+        <item quantity="one">%1$d registro de dose</item>
+        <item quantity="many">%1$d registros de dose</item>
+        <item quantity="other">%1$d registros de dose</item>
+    </plurals>
     <string name="settings_msg_link_failed">Não foi possível abrir esse link.</string>
     <string name="settings_msg_exported">Backup exportado.</string>
     <string name="settings_msg_export_failed">Não foi possível exportar o backup.</string>

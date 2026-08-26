@@ -570,6 +570,8 @@
     <string name="settings_notif_permission_sub">Touchez pour autoriser les rappels</string>
     <string name="settings_notif_status">État des notifications</string>
     <string name="settings_notif_status_sub">Ouvrir les réglages de notification d’Android</string>
+    <string name="settings_notif_status_off_sub">Les notifications sont bloquées — aucun rappel ne peut vous parvenir. Touchez pour les réactiver.</string>
+    <string name="settings_notif_status_off_badge">Désactivé</string>
     <string name="settings_dose_reminders">Rappels de prise</string>
     <string name="settings_dose_reminders_sub">Une notification à chaque prise</string>
     <string name="settings_follow_up">Rappel de relance</string>
@@ -605,6 +607,19 @@
     <string name="settings_erase_sub">Tous vos médicaments, plannings et historiques</string>
     <string name="settings_erase_title">Tout effacer ?</string>
     <string name="settings_erase_body">Cette action supprime définitivement tous les médicaments, ordonnances et historiques de cet appareil.</string>
+    <string name="settings_import_confirm_title">Tout remplacer ?</string>
+    <string name="settings_import_confirm_body">L\'import remplace ce qui se trouve sur cet appareil — %1$s et %2$s — par le contenu de la sauvegarde. Cette action est irréversible.</string>
+    <string name="settings_import_confirm_action">Remplacer mes données</string>
+    <plurals name="settings_import_confirm_medications">
+        <item quantity="one">%1$d médicament</item>
+        <item quantity="many">%1$d médicaments</item>
+        <item quantity="other">%1$d médicaments</item>
+    </plurals>
+    <plurals name="settings_import_confirm_logs">
+        <item quantity="one">%1$d prise enregistrée</item>
+        <item quantity="many">%1$d prises enregistrées</item>
+        <item quantity="other">%1$d prises enregistrées</item>
+    </plurals>
     <string name="settings_msg_link_failed">Impossible d’ouvrir ce lien.</string>
     <string name="settings_msg_exported">Sauvegarde exportée.</string>
     <string name="settings_msg_export_failed">Impossible d’exporter la sauvegarde.</string>

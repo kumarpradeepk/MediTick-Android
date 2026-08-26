@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,10 +97,43 @@ fun rememberHaptics(): Haptics {
     return remember(view) { Haptics(view) { settings.hapticsEnabled } }
 }
 
+// MARK: - Reduce motion
+
+/**
+ * True when the user has turned animations off system-wide (Settings →
+ * Accessibility → Remove animations, which zeroes the animator duration
+ * scale). The twin of iOS's `accessibilityReduceMotion`.
+ *
+ * Gate *ambient* motion on this — anything that loops on its own with no
+ * touch behind it: the NOW pulse, the Instant Scan sweep, the breathing
+ * streak halo. Transitions that answer a touch stay, because Compose already
+ * collapses their duration to zero when the scale is off, and removing them
+ * outright would leave the user without feedback.
+ */
+@Composable
+fun reduceMotion(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        android.provider.Settings.Global.getFloat(
+            context.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        ) == 0f
+    }
+}
+
 // MARK: - Press feedback
 
 /** The spring every press animation shares — quick with a soft overshoot. */
 val PressSpring = spring<Float>(dampingRatio = 0.55f, stiffness = 900f)
+
+/**
+ * Press depth. The redesign presses cards shallowly (they are large, so a big
+ * dip reads as a glitch) and controls deeply.
+ */
+const val PRESS_CARD = 0.977f
+const val PRESS_CONTROL = 0.94f
+const val PRESS_ICON = 0.9f
 
 /**
  * Scale-on-press, matching the iOS `BouncyPressStyle`. The interaction
@@ -116,29 +150,83 @@ fun Modifier.pressScale(
 }
 
 /**
+ * How long after a screen mounts its entrance animation stays armed. Covers
+ * the longest stagger (7 × 55ms) plus one full 580ms run, with a little slack.
+ */
+private const val ENTRANCE_WINDOW_MS = 1200L
+
+private val LocalEntranceStart = compositionLocalOf { 0L }
+
+/**
+ * Opens an entrance window for everything composed inside it. Wrap a screen —
+ * or a sheet's content, which gets its own window — so [appearFluidly] can
+ * tell "the screen is assembling" from "the user scrolled here".
+ */
+@Composable
+fun ScreenEntrance(content: @Composable () -> Unit) {
+    val start = remember { android.os.SystemClock.uptimeMillis() }
+    androidx.compose.runtime.CompositionLocalProvider(LocalEntranceStart provides start, content = content)
+}
+
+/**
  * One-shot entry: fade in while drifting up, staggered by [index]. Applied
- * to top-of-screen blocks so screens assemble instead of popping in.
+ * to top-of-screen blocks so screens assemble instead of popping in. The
+ * stagger is capped — past about the seventh row the delay is longer than a
+ * user waits before scrolling, and late rows would animate in under the thumb.
+ *
+ * Lazy lists dispose and rebuild a row every time it leaves and re-enters the
+ * viewport, so a row that animated unconditionally would fade in again on
+ * every scroll back up and make the list look like it was reloading. Inside a
+ * [ScreenEntrance] the animation only runs while the screen is still
+ * assembling; anything composed later renders at rest.
  */
 fun Modifier.appearFluidly(index: Int = 0): Modifier = composed {
+    val start = LocalEntranceStart.current
+    val animate = remember {
+        start == 0L || android.os.SystemClock.uptimeMillis() - start < ENTRANCE_WINDOW_MS
+    }
+    if (!animate) return@composed Modifier
+
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
     val progress by animateFloatAsState(
         if (shown) 1f else 0f,
-        tween(durationMillis = 360, delayMillis = 40 * index.coerceAtMost(7), easing = LinearOutSlowInEasing),
+        tween(
+            durationMillis = DS.motion.SLOW,
+            delayMillis = 60 + DS.motion.STAGGER * index.coerceAtMost(7),
+            easing = DS.motion.standard,
+        ),
         label = "appear",
     )
     graphicsLayer {
         alpha = progress
-        translationY = (1f - progress) * 26.dp.toPx()
+        translationY = (1f - progress) * 18.dp.toPx()
+    }
+}
+
+/** Screen-level entry: the whole page settles up and in, once, on mount. */
+fun Modifier.screenIn(): Modifier = composed {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val progress by animateFloatAsState(
+        if (shown) 1f else 0f,
+        tween(durationMillis = 440, easing = DS.motion.standard),
+        label = "screenIn",
+    )
+    graphicsLayer {
+        alpha = progress
+        translationY = (1f - progress) * 14.dp.toPx()
+        val s = 0.985f + 0.015f * progress
+        scaleX = s; scaleY = s
     }
 }
 
 // MARK: - Buttons
 
 /**
- * Circular utility button (the iOS `RoundIconButton`): a glass rounded
- * square with a hairline border, press bounce and a light haptic. Used for
- * back / close / edit in every top bar.
+ * The circular utility button flanking every header: a plain surface disc
+ * with a hairline edge. Round, not rounded-square — the rounded-square tile
+ * is reserved for category icons, so the two never get confused.
  */
 @Composable
 fun RoundIconButton(
@@ -147,20 +235,21 @@ fun RoundIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     tint: Color = DS.colors.ink,
+    size: Dp = 44.dp,
 ) {
     val c = DS.colors
     val interaction = remember { MutableInteractionSource() }
     val haptics = rememberHaptics()
-    val shape = RoundedCornerShape(16.dp)
+    val shape = androidx.compose.foundation.shape.CircleShape
     Box(
-        modifier.size(42.dp).pressScale(interaction, 0.92f)
-            .clip(shape).background(c.glass2).border(1.dp, c.line2, shape)
+        modifier.size(size).pressScale(interaction, PRESS_ICON)
+            .clip(shape).background(c.bg3).border(1.dp, c.line3, shape)
             .clickable(interaction, ripple()) { haptics.tap(); onClick() },
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, contentDescription, tint = tint, modifier = Modifier.size(19.dp)) }
+    ) { Icon(icon, contentDescription, tint = tint, modifier = Modifier.size(size * .43f)) }
 }
 
-/** Secondary full-width action (the iOS `GhostButtonStyle`): glass capsule. */
+/** Secondary full-width action: a hairline capsule on the plain surface. */
 @Composable
 fun GhostButton(
     text: String,
@@ -168,20 +257,20 @@ fun GhostButton(
     modifier: Modifier = Modifier,
     leading: ImageVector? = null,
     tint: Color = DS.colors.ink,
-    borderTint: Color = DS.colors.line2,
-    fillTint: Color = DS.colors.glass2,
+    borderTint: Color = DS.colors.line3,
+    fillTint: Color = DS.colors.bg3,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val haptics = rememberHaptics()
-    val shape = RoundedCornerShape(50)
+    val shape = DS.radius.pill
     Row(
-        modifier.height(52.dp).pressScale(interaction)
+        modifier.height(50.dp).pressScale(interaction, PRESS_CARD)
             .clip(shape).background(fillTint).border(1.dp, borderTint, shape)
             .clickable(interaction, ripple()) { haptics.tap(); onClick() },
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
-        leading?.let { Icon(it, null, tint = tint, modifier = Modifier.size(17.dp)); Spacer(Modifier.width(7.dp)) }
-        Text(text, color = tint, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        leading?.let { Icon(it, null, tint = tint, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(8.dp)) }
+        Text(text, color = tint, style = DS.type.rowTitleSmall)
     }
 }
 
@@ -191,7 +280,7 @@ fun DangerButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifie
     val coral = DS.colors.coral
     GhostButton(
         text, onClick, modifier, leading,
-        tint = coral, borderTint = coral.copy(.3f), fillTint = coral.copy(.12f),
+        tint = coral, borderTint = coral.copy(.26f), fillTint = coral.copy(.08f),
     )
 }
 
@@ -265,26 +354,35 @@ fun ScreenTopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (leadingIcon != null && onLeading != null) RoundIconButton(leadingIcon, leadingDescription, onLeading)
-        else Spacer(Modifier.width(42.dp))
+        else Spacer(Modifier.width(44.dp))
         androidx.compose.foundation.layout.Column(
             Modifier.weight(1f),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
+            // The redesign titles a modal with the same uppercase eyebrow it
+            // uses for sections, not a heavier bar title.
             Text(
-                title, color = c.ink, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                title.uppercase(), color = c.ink2, style = DS.type.kicker,
                 maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
-            subtitle?.let { Text(it, color = c.ink3, fontSize = 11.sp, maxLines = 1) }
+            subtitle?.let { Text(it, color = c.ink3, style = DS.type.captionSmall, maxLines = 1) }
         }
         if (trailingIcon != null && onTrailing != null) RoundIconButton(trailingIcon, trailingDescription, onTrailing, tint = trailingTint)
-        else Spacer(Modifier.width(42.dp))
+        else Spacer(Modifier.width(44.dp))
     }
 }
 
 /** Consistent bottom-sheet drag handle in the theme's hairline color. */
 @Composable
 fun SheetDragHandle() {
-    androidx.compose.material3.BottomSheetDefaults.DragHandle(color = DS.colors.line2)
+    Box(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(38.dp, 4.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(DS.colors.line2),
+        )
+    }
 }
 
 // MARK: - The sheet family
@@ -304,21 +402,23 @@ fun AppSheet(
         onDismissRequest = onDismiss, containerColor = DS.colors.bg3,
         // Open fully expanded — never the half state the user must pull up.
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), dragHandle = { SheetDragHandle() },
+        shape = DS.radius.sheet, dragHandle = { SheetDragHandle() },
+        scrimColor = DS.colors.scrim,
     ) {
-        androidx.compose.foundation.layout.Column(
-            Modifier.fillMaxWidth()
-                .padding(horizontal = 22.dp)
-                .padding(bottom = 30.dp),
-        ) {
-            title?.let {
-                Text(
-                    it, color = DS.colors.ink, fontWeight = FontWeight.Bold, fontSize = 22.sp,
-                    modifier = Modifier.appearFluidly(0),
-                )
-                Spacer(Modifier.height(16.dp))
+        // A sheet opens long after its screen did, so it needs its own
+        // entrance window or its rows would arrive already at rest.
+        ScreenEntrance {
+            androidx.compose.foundation.layout.Column(
+                Modifier.fillMaxWidth()
+                    .padding(horizontal = 22.dp)
+                    .padding(bottom = 30.dp),
+            ) {
+                title?.let {
+                    Text(it, color = DS.colors.ink, style = DS.type.sheetTitle, modifier = Modifier.appearFluidly(0))
+                    Spacer(Modifier.height(15.dp))
+                }
+                content()
             }
-            content()
         }
     }
 }
@@ -351,13 +451,13 @@ fun ConfirmSheet(
             )
             Spacer(Modifier.height(14.dp))
             Text(
-                title, color = c.ink, fontWeight = FontWeight.Bold, fontSize = 19.sp,
+                title, color = c.ink, style = DS.type.displaySmall,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 modifier = Modifier.appearFluidly(1),
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             Text(
-                body, color = c.ink2, fontSize = 14.sp, lineHeight = 20.sp,
+                body, color = c.ink2, style = DS.type.body,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 modifier = Modifier.appearFluidly(2),
             )
@@ -389,13 +489,13 @@ fun InfoSheet(
         ) {
             icon?.let { IconTile(it, tint, 56.dp); Spacer(Modifier.height(14.dp)) }
             Text(
-                title, color = DS.colors.ink, fontWeight = FontWeight.Bold, fontSize = 19.sp,
+                title, color = DS.colors.ink, style = DS.type.displaySmall,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 modifier = Modifier.appearFluidly(1),
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                body, color = DS.colors.ink2, fontSize = 14.sp, lineHeight = 20.sp,
+                body, color = DS.colors.ink2, style = DS.type.body,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 modifier = Modifier.appearFluidly(2),
             )
