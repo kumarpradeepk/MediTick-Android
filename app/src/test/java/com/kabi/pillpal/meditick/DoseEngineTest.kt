@@ -5,6 +5,7 @@ import com.kabi.pillpal.meditick.data.transitionMedicationForPrescription
 import com.kabi.pillpal.meditick.data.resolvedPrescriptionStatus
 import com.kabi.pillpal.meditick.data.previousLogForDose
 import com.kabi.pillpal.meditick.data.inventoryAdjustment
+import com.kabi.pillpal.meditick.data.stockRestore
 import com.kabi.pillpal.meditick.notifications.NotificationScheduler
 import com.kabi.pillpal.meditick.notifications.shouldPreserveManagedAlarm
 import com.kabi.pillpal.meditick.ui.screens.initialDoseActedAt
@@ -263,6 +264,89 @@ class DoseEngineTest {
         val now = DoseEngine.addDays(day, 2)
         assertEquals(day, initialDoseActedAt(day, now))
         assertEquals(now, initialDoseActedAt(DoseEngine.addDays(now, 1), now))
+    }
+
+    @Test fun finishedCourseStopsSchedulingItsMedications() {
+        // The course ended five days ago but was never marked completed, and the
+        // medication has no end date of its own — the H1 shape.
+        val rx = Prescription(
+            name = "Antibiotics", startDate = DoseEngine.addDays(day, -10), endDate = DoseEngine.addDays(day, -5),
+        )
+        val medication = Medication(
+            name = "Amoxicillin", prescriptionID = rx.id,
+            schedule = DoseSchedule(
+                kind = ScheduleKind.fixedTimes, times = listOf(TimeOfDay(8, 0), TimeOfDay(20, 0)),
+                startDate = DoseEngine.addDays(day, -10),
+            ),
+        )
+        assertEquals(2, DoseEngine.doses(day, listOf(medication), MealTimes(), emptyList(), day).size)
+        assertEquals(0, DoseEngine.doses(day, listOf(medication), MealTimes(), emptyList(), day, listOf(rx)).size)
+        // Days from while the course was still running keep their history.
+        val during = DoseEngine.addDays(day, -7)
+        assertEquals(2, DoseEngine.doses(during, listOf(medication), MealTimes(), emptyList(), day, listOf(rx)).size)
+        // An ongoing course never gates anything.
+        assertEquals(
+            2,
+            DoseEngine.doses(day, listOf(medication), MealTimes(), emptyList(), day, listOf(rx.copy(endDate = null))).size,
+        )
+    }
+
+    @Test fun ownEndDateCompletesAMedicationWithoutAStatusWrite() {
+        val medication = Medication(
+            name = "Seven day course",
+            schedule = DoseSchedule(startDate = DoseEngine.addDays(day, -7), endDate = DoseEngine.addDays(day, -1)),
+        )
+        assertEquals(TreatmentStatus.completed, medication.effectiveStatus(at = day))
+        assertEquals(TreatmentStatus.active, medication.effectiveStatus(at = DoseEngine.addDays(day, -1)))
+        // An open-ended medication is unaffected.
+        assertEquals(TreatmentStatus.active, medication.copy(
+            schedule = medication.schedule.copy(endDate = null),
+        ).effectiveStatus(at = day))
+    }
+
+    @Test fun dayPartBoundariesFollowThePresetHourRanges() {
+        // Bedtime wraps midnight, so morning starts at 4 — the same range
+        // `DaySlot.presetHourRange` uses when the form places a preset. Without
+        // the wrap a 2 AM dose gets a sunrise glyph in amber, on screens where
+        // amber means "morning".
+        assertEquals(DoseEngine.SLOT_BEDTIME, DoseEngine.daySlotForHour(0))
+        assertEquals(DoseEngine.SLOT_BEDTIME, DoseEngine.daySlotForHour(3))
+        assertEquals(DoseEngine.SLOT_MORNING, DoseEngine.daySlotForHour(4))
+        assertEquals(DoseEngine.SLOT_MORNING, DoseEngine.daySlotForHour(11))
+        assertEquals(DoseEngine.SLOT_MIDDAY, DoseEngine.daySlotForHour(12))
+        assertEquals(DoseEngine.SLOT_MIDDAY, DoseEngine.daySlotForHour(16))
+        assertEquals(DoseEngine.SLOT_EVENING, DoseEngine.daySlotForHour(17))
+        assertEquals(DoseEngine.SLOT_EVENING, DoseEngine.daySlotForHour(20))
+        assertEquals(DoseEngine.SLOT_BEDTIME, DoseEngine.daySlotForHour(21))
+        assertEquals(DoseEngine.SLOT_BEDTIME, DoseEngine.daySlotForHour(23))
+        assertEquals(DoseEngine.SLOT_MIDDAY, DoseEngine.daySlotForTime(DoseEngine.atTime(day, TimeOfDay(16, 30))))
+    }
+
+    @Test fun onTimeFiguresIgnoreDosesLoggedAheadOfNow() {
+        val now = DoseEngine.atTime(day, TimeOfDay(9, 0))
+        val tonight = DoseEngine.atTime(day, TimeOfDay(20, 0))
+        val logs = listOf(
+            DoseLog(medicationID = "med", scheduledAt = tonight, status = DoseStatus.taken, actedAt = now),
+        )
+        assertEquals(0, DoseEngine.timingSummary(logs, day, 30, now).takenTotal)
+        // Once tonight arrives it counts, and eleven hours early is not on time.
+        assertEquals(1, DoseEngine.timingSummary(logs, day, 30, tonight).takenTotal)
+        assertEquals(1, DoseEngine.timingSummary(logs, day, 30, tonight).early)
+        assertEquals(1.0, DoseEngine.onTimeRate(logs, 30, day, now), 0.0)
+        assertEquals(0.0, DoseEngine.onTimeRate(logs, 30, day, tonight), 0.0)
+    }
+
+    @Test fun undoingADoseTakenFromAnEmptyBottleCreatesNoUnits() {
+        val emptied = DoseLog(
+            medicationID = "med", scheduledAt = day, status = DoseStatus.taken, amount = 2.0, stockDelta = 0.0,
+        )
+        assertEquals(0.0, emptied.stockRestore(), 0.0)
+        assertEquals(0.0, inventoryAdjustment(emptied, DoseStatus.skipped, 2.0), 0.0)
+        // Logs from before the delta was recorded keep the nominal behaviour.
+        assertEquals(2.0, inventoryAdjustment(emptied.copy(stockDelta = null), DoseStatus.skipped, 2.0), 0.0)
+        assertEquals(1.5, DoseLog(
+            medicationID = "med", scheduledAt = day, status = DoseStatus.taken, amount = 2.0, stockDelta = -1.5,
+        ).stockRestore(), 0.0)
     }
 
     @Test fun fallbackDoseFindsPersistedOccurrenceLogForIdempotentTake() {

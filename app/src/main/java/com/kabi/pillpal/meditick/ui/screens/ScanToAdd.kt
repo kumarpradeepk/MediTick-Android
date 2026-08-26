@@ -27,11 +27,10 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -40,9 +39,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -51,26 +52,33 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.google.mlkit.vision.common.InputImage
@@ -672,7 +680,7 @@ fun ScanToAddScreen(
         land(true)
     }
 
-    Box(Modifier.fillMaxSize().background(ScanInk.backdrop)) {
+    Box(Modifier.fillMaxSize().drawBehind { drawRect(scanGround(size)) }) {
         when (state) {
             ScanState.RUNNING -> {
                 // Camera preview + throttled ML Kit OCR.
@@ -745,20 +753,20 @@ fun ScanToAddScreen(
             best = matches.firstOrNull(),
         )
 
-        // Chrome: close · what to do · torch.
+        // Chrome: close · which screen this is · torch.
         Row(
-            Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ScanChromeButton(Icons.Default.Close, stringResource(R.string.action_close), onClose)
-            if (!identifying && !finished) Text(
-                stringResource(R.string.scan_position),
-                color = Color.White.copy(.92f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+            ScanChromeButton(Icons.Default.Close, stringResource(R.string.action_close), onClick = onClose)
+            Text(
+                stringResource(R.string.scan_instant_title).uppercase(),
+                color = ScanInk.kicker, style = DS.type.kicker,
                 textAlign = TextAlign.Center, modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-            ) else Spacer(Modifier.weight(1f))
+            )
             if (state == ScanState.RUNNING && !identifying && !finished) ScanChromeButton(
-                if (torchOn) Icons.Default.FlashOn else Icons.Default.FlashOff, null,
+                if (torchOn) Icons.Default.FlashOn else Icons.Default.FlashOff, null, active = torchOn,
             ) { torchOn = !torchOn; camera?.cameraControl?.enableTorch(torchOn) }
             else Spacer(Modifier.size(42.dp))
         }
@@ -778,149 +786,268 @@ fun ScanToAddScreen(
     )
 }
 
-// MARK: - Camera overlay
+// MARK: - Camera chrome
+//
+// The camera is the one surface that stays dark in both appearance modes, so
+// this is the single place the design language spends literal white alphas
+// instead of tokens — a theme-following chrome over a live preview would be
+// invisible in Daylight.
 
-/** Fixed inks for the camera surface — it is dark in both appearance modes. */
 private object ScanInk {
-    val backdrop = Color(0xFF0A100C)
-    val idle = Color.White.copy(alpha = .65f)
-    val locked = Color(0xFF35D695)
-    val hintIdle = Color.White.copy(alpha = .75f)
-    val hintLocked = Color(0xFF5EE6A8)
-    val paper = Color(0xFFF1F7F2)
+    val backdrop = Color(0xFF0B0B0C)
+    val lift = Color(0xFF26262B)
+    val mid = Color(0xFF131316)
+    val fill = Color.White.copy(alpha = .05f)
+    val hairline = Color.White.copy(alpha = .10f)
+    val chipFill = Color.White.copy(alpha = .08f)
+    val chipLine = Color.White.copy(alpha = .16f)
+    val bracket = Color.White.copy(alpha = .85f)
+    val headline = Color.White
+    val label = Color.White.copy(alpha = .72f)
+    val kicker = Color.White.copy(alpha = .62f)
+    val hint = Color.White.copy(alpha = .58f)
+}
+
+/** Near-black, lifted where the reticle sits so the frame reads as the subject. */
+private fun scanGround(size: Size) = Brush.radialGradient(
+    listOf(ScanInk.lift, ScanInk.mid, ScanInk.backdrop),
+    center = Offset(size.width * .5f, size.height * .34f),
+    radius = size.width * 1.2f,
+)
+
+/**
+ * The faint diagonal sheen that breathes across the dark ground. Along with
+ * the reticle sweep it is the whole ambient-motion budget for this screen.
+ */
+private fun Modifier.scanSheen(): Modifier = composed {
+    val transition = rememberInfiniteTransition(label = "sheen")
+    val strength by transition.animateFloat(
+        .05f, .12f,
+        infiniteRepeatable(tween(2500, easing = DS.motion.gentle), RepeatMode.Reverse),
+        label = "sheenStrength",
+    )
+    drawBehind {
+        drawRect(
+            Brush.linearGradient(
+                listOf(Color.White.copy(alpha = strength), Color.Transparent),
+                start = Offset(size.width * .08f, 0f),
+                end = Offset(size.width * .78f, size.height * .38f),
+            ),
+        )
+    }
 }
 
 @Composable
-private fun ScanChromeButton(icon: ImageVector, description: String?, onClick: () -> Unit) {
+private fun ScanChromeButton(
+    icon: ImageVector,
+    description: String?,
+    active: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val c = DS.colors
+    val interaction = remember { MutableInteractionSource() }
+    val fill by animateColorAsState(if (active) c.mint else ScanInk.chipFill, DS.motion.quick(), label = "chromeFill")
+    val edge by animateColorAsState(if (active) c.mint else ScanInk.chipLine, DS.motion.quick(), label = "chromeEdge")
+    val tint by animateColorAsState(if (active) c.onMint else Color.White, DS.motion.quick(), label = "chromeTint")
     Box(
-        Modifier.size(42.dp).clip(RoundedCornerShape(21.dp))
-            .background(Color.White.copy(.10f))
-            .border(1.dp, Color.White.copy(.16f), RoundedCornerShape(21.dp))
-            .clickable(onClick = onClick),
+        Modifier.size(42.dp).pressScale(interaction, PRESS_ICON)
+            .clip(CircleShape).background(fill).border(1.dp, edge, CircleShape)
+            .clickable(interaction, ripple(color = Color.White), onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, description, tint = Color.White, modifier = Modifier.size(17.dp)) }
+    ) { Icon(icon, description, tint = tint, modifier = Modifier.size(17.dp)) }
 }
 
+// MARK: - Reticle
+
+/**
+ * The frame, which owns its own bounds: the moment the label has been read it
+ * shrinks and rises, handing the lower half of the screen to the result panel.
+ */
 @Composable
-private fun ScanOverlay(phase: ScanPhase, isAI: Boolean, cameraReady: Boolean, onIdentify: () -> Unit) {
-    val locked = phase != ScanPhase.SEARCHING
+private fun ScanReticle(
+    found: Boolean,
+    compact: Boolean,
+    sweeping: Boolean,
+    modifier: Modifier = Modifier,
+    center: @Composable BoxScope.() -> Unit = {},
+) {
+    val c = DS.colors
+    val shape = RoundedCornerShape(26.dp)
+    val inset by animateDpAsState(if (compact) 92.dp else 46.dp, DS.motion.slow(), label = "reticleInset")
+    val top by animateDpAsState(if (compact) 88.dp else 124.dp, DS.motion.slow(), label = "reticleTop")
+    val height by animateDpAsState(if (compact) 166.dp else 246.dp, DS.motion.slow(), label = "reticleHeight")
+    val bracket by animateColorAsState(if (found) c.mint else ScanInk.bracket, DS.motion.normal(), label = "bracket")
+    val wash by animateFloatAsState(if (found) 1f else 0f, DS.motion.normal(), label = "reticleWash")
+
     val transition = rememberInfiniteTransition(label = "reticle")
-    // Idle corners breathe; a locked frame holds still and sweeps instead.
-    val breathe by transition.animateFloat(
-        1f, 1.04f, infiniteRepeatable(tween(1800), RepeatMode.Reverse), label = "breathe",
-    )
+    // The four corners share one beat, a fifth of a cycle apart, so the frame
+    // reads as alive without any single corner pulling the eye.
+    val corner0 by transition.animateFloat(.55f, 1f, cornerPulse(0), label = "corner0")
+    val corner1 by transition.animateFloat(.55f, 1f, cornerPulse(1), label = "corner1")
+    val corner2 by transition.animateFloat(.55f, 1f, cornerPulse(2), label = "corner2")
+    val corner3 by transition.animateFloat(.55f, 1f, cornerPulse(3), label = "corner3")
     val sweep by transition.animateFloat(
-        0f, 1f, infiniteRepeatable(tween(1600, easing = LinearEasing)), label = "sweep",
-    )
-    val cornerColor by animateColorAsState(
-        if (locked) ScanInk.locked else ScanInk.idle, tween(400), label = "corner",
+        0f, 1f, infiniteRepeatable(tween(2100, easing = DS.motion.gentle)), label = "sweep",
     )
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val frameWidth = (maxWidth - 96.dp).coerceAtMost(252.dp)
-        val frameHeight = frameWidth * 1.355f
-        Box(
-            Modifier.align(Alignment.Center).offset(y = (-42).dp)
-                .size(frameWidth + 14.dp, frameHeight + 14.dp)
-                .graphicsLayer(scaleX = if (locked) 1f else breathe, scaleY = if (locked) 1f else breathe),
-            contentAlignment = Alignment.Center,
-        ) {
-            // The lock ring sits just outside the brackets, so it lives on the
-            // outer box and the reticle is inset within it.
-            if (locked) Box(
-                Modifier.fillMaxSize()
-                    .border(2.dp, ScanInk.locked.copy(alpha = .55f), RoundedCornerShape(20.dp)),
-            )
-            Box(Modifier.size(frameWidth, frameHeight)) {
-                Canvas(Modifier.fillMaxSize()) {
-                    val arm = 32.dp.toPx()
-                    val stroke = 3.5.dp.toPx()
-                    val radius = 13.dp.toPx()
-                    drawCornerBrackets(cornerColor, arm, stroke, radius)
-                }
-                // The beam that reads the framed label.
-                if (locked) Box(
-                    Modifier.align(Alignment.TopCenter)
-                        .offset(y = (frameHeight - 40.dp) * sweep)
-                        .fillMaxWidth().height(40.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, ScanInk.locked.copy(alpha = .40f), Color.Transparent),
+    Box(modifier.fillMaxSize().statusBarsPadding()) {
+        Box(Modifier.padding(top = top, start = inset, end = inset).fillMaxWidth().height(height)) {
+            Box(
+                Modifier.matchParentSize().clip(shape)
+                    .background(ScanInk.fill).border(1.dp, ScanInk.hairline, shape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (sweeping) {
+                    val band = 26.dp
+                    // The line fades in and out at the two ends of its travel
+                    // rather than jumping back to the top.
+                    val visibility = when {
+                        sweep < .12f -> sweep / .12f
+                        sweep > .88f -> (1f - sweep) / .12f
+                        else -> 1f
+                    }
+                    Box(
+                        Modifier.align(Alignment.TopCenter)
+                            .offset(y = (height - band) * sweep)
+                            .fillMaxWidth().height(band).alpha(visibility)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Transparent, c.mint.copy(alpha = .28f), Color.Transparent),
+                                ),
                             ),
-                            RoundedCornerShape(10.dp),
-                        ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier.fillMaxWidth().height(2.dp).background(
+                                Brush.horizontalGradient(listOf(Color.Transparent, c.mint, Color.Transparent)),
+                            ),
+                        )
+                    }
+                }
+                if (wash > 0f) Box(Modifier.matchParentSize().background(c.mint.copy(alpha = .10f * wash)))
+                center()
+            }
+            Canvas(Modifier.matchParentSize()) {
+                drawCornerBrackets(
+                    bracket, listOf(corner0, corner1, corner2, corner3),
+                    arm = 40.dp.toPx(), stroke = 3.dp.toPx(), radius = 26.dp.toPx(),
                 )
             }
-        }
-
-        Column(
-            Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
-                .padding(horizontal = 26.dp, vertical = 30.dp).fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Text(
-                stringResource(if (locked) R.string.scan_locked else R.string.scan_looking),
-                color = if (locked) ScanInk.hintLocked else ScanInk.hintIdle,
-                fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-            )
-            if (isAI) Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                Icon(Icons.Default.AutoAwesome, null, tint = ScanInk.hintLocked, modifier = Modifier.size(11.dp))
-                Text(stringResource(R.string.scan_ai_checks), color = Color.White.copy(.5f), fontSize = 11.5.sp)
-            }
-            IdentifyButton(
-                text = stringResource(if (isAI) R.string.scan_identify_ai else R.string.scan_identify),
-                enabled = locked && cameraReady,
-                onClick = onIdentify,
-            )
         }
     }
 }
 
-/** The four L-shaped brackets that frame the label. */
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCornerBrackets(
-    color: Color, arm: Float, stroke: Float, radius: Float,
+private fun cornerPulse(index: Int) = infiniteRepeatable(
+    tween<Float>(1200, easing = DS.motion.gentle),
+    RepeatMode.Reverse,
+    initialStartOffset = StartOffset(index * 200),
+)
+
+/** The four L-shaped brackets that frame the label, each on its own beat. */
+private fun DrawScope.drawCornerBrackets(
+    color: Color, alphas: List<Float>, arm: Float, stroke: Float, radius: Float,
 ) {
     val half = stroke / 2f
     val w = size.width
     val h = size.height
-    fun corner(x: Float, y: Float, dx: Float, dy: Float) {
-        val path = androidx.compose.ui.graphics.Path().apply {
+    fun corner(index: Int, x: Float, y: Float, dx: Float, dy: Float) {
+        val path = Path().apply {
             moveTo(x + dx * arm, y + dy * half)
             lineTo(x + dx * (radius + half), y + dy * half)
             quadraticTo(x + dx * half, y + dy * half, x + dx * half, y + dy * (radius + half))
             lineTo(x + dx * half, y + dy * arm)
         }
-        drawPath(path, color, style = Stroke(stroke, cap = StrokeCap.Round))
+        drawPath(path, color.copy(alpha = color.alpha * alphas[index]), style = Stroke(stroke, cap = StrokeCap.Round))
     }
-    corner(0f, 0f, 1f, 1f)
-    corner(w, 0f, -1f, 1f)
-    corner(0f, h, 1f, -1f)
-    corner(w, h, -1f, -1f)
+    corner(0, 0f, 0f, 1f, 1f)
+    corner(1, w, 0f, -1f, 1f)
+    corner(2, 0f, h, 1f, -1f)
+    corner(3, w, h, -1f, -1f)
 }
 
+// MARK: - Camera overlay
+
 @Composable
-private fun IdentifyButton(text: String, enabled: Boolean, onClick: () -> Unit) {
+private fun ScanOverlay(phase: ScanPhase, isAI: Boolean, cameraReady: Boolean, onIdentify: () -> Unit) {
     val c = DS.colors
-    val interaction = remember { MutableInteractionSource() }
-    val alpha by animateFloatAsState(if (enabled) 1f else 0.4f, tween(400), label = "identifyAlpha")
-    Box(
-        Modifier.fillMaxWidth().alpha(alpha)
-            .pressScale(interaction, 0.97f)
-            .then(if (enabled) Modifier.auroraBorder(28.dp, 2.5.dp, durationMillis = 1800) else Modifier)
-            .clip(RoundedCornerShape(28.dp))
-            .background(c.gradient)
-            .clickable(interaction, ripple(color = Color.White), enabled = enabled, onClick = onClick)
-            .padding(vertical = 16.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Icon(Icons.Default.AutoAwesome, null, tint = c.onMint, modifier = Modifier.size(17.dp))
-            Text(text, color = c.onMint, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+    val locked = phase != ScanPhase.SEARCHING
+    val handedOver = phase == ScanPhase.ANALYZING || phase == ScanPhase.FOUND
+
+    Box(Modifier.fillMaxSize().scanSheen()) {
+        // Only the two edges are darkened. A full scrim would fight the very
+        // thing the user is trying to aim at.
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0f to ScanInk.backdrop.copy(alpha = .74f),
+                    .22f to Color.Transparent,
+                    .58f to Color.Transparent,
+                    1f to ScanInk.backdrop.copy(alpha = .84f),
+                ),
+            ),
+        )
+        ScanReticle(found = locked, compact = handedOver, sweeping = !locked)
+
+        Column(
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                .padding(horizontal = 26.dp).padding(bottom = 34.dp).fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                stringResource(if (locked) R.string.scan_locked else R.string.scan_looking),
+                color = ScanInk.headline, style = DS.type.title.copy(fontWeight = FontWeight.Normal),
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(7.dp))
+            Text(
+                stringResource(R.string.scan_position),
+                color = ScanInk.hint, style = DS.type.caption, textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(30.dp))
+            if (isAI) {
+                Row(
+                    Modifier.clip(DS.radius.pill).background(ScanInk.chipFill)
+                        .border(1.dp, ScanInk.chipLine, DS.radius.pill)
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Icon(Icons.Default.AutoAwesome, null, tint = c.mint, modifier = Modifier.size(11.dp))
+                    Text(stringResource(R.string.scan_ai_checks), color = ScanInk.label, style = DS.type.labelSmall)
+                }
+                Spacer(Modifier.height(20.dp))
+            }
+            ScanShutter(
+                label = stringResource(if (isAI) R.string.scan_identify_ai else R.string.scan_identify),
+                enabled = locked && cameraReady, onClick = onIdentify,
+            )
         }
+    }
+}
+
+/** The shutter: a white ring around a white disc, dimmed until a label is in frame. */
+@Composable
+private fun ScanShutter(label: String, enabled: Boolean, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val alpha by animateFloatAsState(if (enabled) 1f else .4f, DS.motion.normal(), label = "shutterAlpha")
+    // The caption names the control, so it lives inside the same clickable: the
+    // shutter is what a screen reader announces, and the words are tappable too.
+    // Indication stays on the disc, so the ripple is still a circle on a circle.
+    Column(
+        Modifier
+            .clickable(interaction, null, enabled = enabled, onClickLabel = label, role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = label },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(74.dp).alpha(alpha)
+                .pressScale(interaction, PRESS_CONTROL)
+                .clip(CircleShape).indication(interaction, ripple(color = Color.White))
+                .border(3.dp, Color.White.copy(alpha = .9f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { Box(Modifier.size(56.dp).clip(CircleShape).background(Color.White)) }
+        Spacer(Modifier.height(18.dp))
+        Text(label, color = ScanInk.label, style = DS.type.rowTitleSmall)
     }
 }
 
@@ -929,107 +1056,55 @@ private fun IdentifyButton(text: String, enabled: Boolean, onClick: () -> Unit) 
 @Composable
 private fun AnalyzingOverlay(stage: Int, finished: Boolean, isAI: Boolean, best: ScanCandidate?) {
     val context = LocalContext.current
-    val c = DS.colors
-    val transition = rememberInfiniteTransition(label = "analyzing")
-    val orbit by transition.animateFloat(
-        0f, 360f, infiniteRepeatable(tween(3200, easing = LinearEasing)), label = "orbit",
-    )
-    val shimmer by transition.animateFloat(
-        0f, 1f, infiniteRepeatable(tween(2600, easing = LinearEasing)), label = "shimmer",
-    )
-    // The ring fills over the time a scan usually takes, then snaps closed on
-    // the real answer rather than pretending to finish early.
-    val ring by animateFloatAsState(
-        if (finished) 1f else 0.92f,
-        tween(if (finished) 420 else 4800, easing = FastOutSlowInEasing), label = "ring",
-    )
-    val specimenScale by animateFloatAsState(if (finished) 0.92f else 1f, tween(600), label = "specimen")
+    Box(Modifier.fillMaxSize().drawBehind { drawRect(scanGround(size)) }.scanSheen()) {
+        ScanReticle(found = finished, compact = finished, sweeping = !finished) {
+            if (finished) FoundSeal() else SpecimenCard()
+        }
 
-    Box(
-        Modifier.fillMaxSize().background(
-            Brush.radialGradient(listOf(Color(0xFF12291E), Color(0xFF0A1710), Color(0xFF060D09))),
-        ),
-    ) {
         Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 26.dp, vertical = 24.dp),
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                .padding(horizontal = 26.dp).padding(bottom = 40.dp).fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(Modifier.height(48.dp))
-            Box(Modifier.size(224.dp), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.fillMaxSize()) {
-                    val stroke = 5.dp.toPx()
-                    val inset = stroke / 2f + 22.dp.toPx()
-                    drawArc(
-                        color = Color.White.copy(alpha = .09f), startAngle = 0f, sweepAngle = 360f, useCenter = false,
-                        topLeft = Offset(inset, inset),
-                        size = Size(size.width - inset * 2, size.height - inset * 2),
-                        style = Stroke(stroke),
-                    )
-                    drawArc(
-                        brush = Brush.linearGradient(listOf(Color(0xFF35D695), Color(0xFF4CC5E8))),
-                        startAngle = -90f, sweepAngle = 360f * ring, useCenter = false,
-                        topLeft = Offset(inset, inset),
-                        size = Size(size.width - inset * 2, size.height - inset * 2),
-                        style = Stroke(stroke, cap = StrokeCap.Round),
-                    )
-                }
-                if (!finished) Box(Modifier.fillMaxSize().graphicsLayer(rotationZ = orbit)) {
-                    Icon(
-                        Icons.Default.AutoAwesome, null, tint = ScanInk.hintLocked,
-                        modifier = Modifier.align(Alignment.TopCenter).offset(y = 14.dp)
-                            .size(16.dp).graphicsLayer(rotationZ = -orbit),
-                    )
-                }
-                SpecimenCard(finished = finished, scale = specimenScale, best = best)
-                if (finished) FoundSeal()
+            if (finished) {
+                val what = best?.form?.title(context)?.lowercase()
+                    ?: best?.name
+                    ?: stringResource(R.string.scan_none_title)
+                Text(
+                    stringResource(R.string.scan_found, what),
+                    color = ScanInk.headline, style = DS.type.title.copy(fontWeight = FontWeight.Normal),
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(7.dp))
+                Text(
+                    stringResource(
+                        R.string.scan_found_sub,
+                        ((best?.confidence ?: 0.0) * 100).roundToInt().coerceIn(0, 100),
+                    ),
+                    color = ScanInk.hint, style = DS.type.caption, textAlign = TextAlign.Center,
+                )
+            } else {
+                Text(
+                    stringResource(if (isAI) R.string.scan_ai_identifying else R.string.scan_local_identifying),
+                    color = ScanInk.headline, style = DS.type.title.copy(fontWeight = FontWeight.Normal),
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(7.dp))
+                Text(
+                    stringResource(
+                        listOf(
+                            R.string.scan_phase_1, R.string.scan_phase_2,
+                            R.string.scan_phase_3, R.string.scan_phase_4,
+                        )[stage.coerceIn(0, 3)],
+                    ),
+                    color = ScanInk.hint, style = DS.type.caption, textAlign = TextAlign.Center,
+                )
             }
 
             Spacer(Modifier.height(26.dp))
             Column(
-                Modifier.heightIn(min = 64.dp).fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                if (finished) {
-                    val what = best?.form?.title(context)?.lowercase()
-                        ?: best?.name
-                        ?: stringResource(R.string.scan_none_title)
-                    Text(
-                        stringResource(R.string.scan_found, what),
-                        color = ScanInk.paper, fontSize = 20.sp, fontWeight = FontWeight.Black,
-                        textAlign = TextAlign.Center,
-                    )
-                    Text(
-                        stringResource(
-                            R.string.scan_found_sub,
-                            ((best?.confidence ?: 0.0) * 100).roundToInt().coerceIn(0, 100),
-                        ),
-                        color = ScanInk.hintLocked, fontSize = 13.sp, textAlign = TextAlign.Center,
-                    )
-                } else {
-                    Text(
-                        stringResource(if (isAI) R.string.scan_ai_identifying else R.string.scan_local_identifying),
-                        fontSize = 19.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center,
-                        style = LocalTextStyle.current.copy(brush = shimmerBrush(shimmer)),
-                    )
-                    Text(
-                        stringResource(
-                            listOf(
-                                R.string.scan_phase_1, R.string.scan_phase_2,
-                                R.string.scan_phase_3, R.string.scan_phase_4,
-                            )[stage.coerceIn(0, 3)],
-                        ),
-                        color = ScanInk.paper.copy(alpha = .55f), fontSize = 13.sp, textAlign = TextAlign.Center,
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(18.dp))
-            Column(
                 Modifier.widthIn(max = 270.dp).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(9.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 listOf(R.string.scan_check_read, R.string.scan_check_form, R.string.scan_check_details)
                     .forEachIndexed { index, label ->
@@ -1044,115 +1119,84 @@ private fun AnalyzingOverlay(stage: Int, finished: Boolean, isAI: Boolean, best:
     }
 }
 
-/** The title's left-to-right sheen while the model is thinking. */
-private fun shimmerBrush(phase: Float): Brush {
-    val span = 900f
-    val start = -span + phase * span * 2
-    return Brush.linearGradient(
-        listOf(ScanInk.paper, Color(0xFF5EE6A8), ScanInk.paper),
-        start = Offset(start, 0f),
-        end = Offset(start + span, 0f),
-    )
-}
-
-/** The frosted card at the centre of the ring, cycling through guesses. */
+/** The guess cycling inside the frame while the model works. */
 @Composable
-private fun SpecimenCard(finished: Boolean, scale: Float, best: ScanCandidate?) {
+private fun SpecimenCard() {
     val guesses = remember { listOf(MedicationForm.tablet, MedicationForm.capsule, MedicationForm.powder, MedicationForm.liquid) }
     var guess by remember { mutableIntStateOf(0) }
-    LaunchedEffect(finished) {
-        while (!finished) {
+    LaunchedEffect(Unit) {
+        while (true) {
             delay(1200)
             guess = (guess + 1) % guesses.size
         }
     }
-    val transition = rememberInfiniteTransition(label = "specimen")
-    val beam by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(1400), RepeatMode.Reverse), label = "specimenBeam")
-    Box(
-        Modifier.size(96.dp, 128.dp).graphicsLayer(scaleX = scale, scaleY = scale)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color.White.copy(alpha = .06f))
-            .border(1.dp, Color.White.copy(alpha = .14f), RoundedCornerShape(16.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Crossfade(
-            if (finished) (best?.form ?: MedicationForm.other) else guesses[guess],
-            animationSpec = tween(500), label = "guess",
-        ) { form ->
-            Icon(formIcon(form), null, tint = Color(0xFF8FE8C0), modifier = Modifier.size(52.dp))
-        }
-        if (!finished) Box(
-            Modifier.align(Alignment.TopCenter).offset(y = 102.dp * beam)
-                .fillMaxWidth().height(26.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, ScanInk.locked.copy(alpha = .45f), Color.Transparent),
-                    ),
-                ),
-        )
+    Crossfade(guesses[guess], animationSpec = DS.motion.normal(), label = "guess") { form ->
+        Icon(formIcon(form), null, tint = ScanInk.label, modifier = Modifier.size(46.dp))
     }
 }
 
-/** The check that draws itself once the ring closes. */
+/** The lock: an accent disc that lands with a small overshoot, plus one spark ring. */
 @Composable
 private fun FoundSeal() {
     val c = DS.colors
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
-    val pop by animateFloatAsState(
-        if (shown) 1f else 0.6f,
-        spring(dampingRatio = 0.5f, stiffness = 420f), label = "seal",
-    )
-    val ping by animateFloatAsState(if (shown) 2.1f else 0.6f, tween(1100), label = "ping")
-    val pingAlpha by animateFloatAsState(if (shown) 0f else 0.8f, tween(1100), label = "pingAlpha")
-    Box(Modifier.size(196.dp), contentAlignment = Alignment.Center) {
+    val pop by animateFloatAsState(if (shown) 1f else .6f, DS.motion.sprung(), label = "seal")
+    val ping by animateFloatAsState(if (shown) 2.1f else .6f, DS.motion.ring(), label = "ping")
+    val pingAlpha by animateFloatAsState(if (shown) 0f else .8f, DS.motion.ring(), label = "pingAlpha")
+    Box(contentAlignment = Alignment.Center) {
         Box(
-            Modifier.size(60.dp).graphicsLayer(scaleX = ping, scaleY = ping, alpha = pingAlpha)
-                .border(2.dp, ScanInk.locked, RoundedCornerShape(50)),
+            Modifier.size(58.dp).graphicsLayer(scaleX = ping, scaleY = ping, alpha = pingAlpha)
+                .border(2.dp, c.mint, CircleShape),
         )
         Box(
-            Modifier.size(60.dp).graphicsLayer(scaleX = pop, scaleY = pop)
-                .clip(RoundedCornerShape(50)).background(c.gradient),
+            Modifier.size(58.dp).graphicsLayer(scaleX = pop, scaleY = pop)
+                .clip(CircleShape).background(c.mint),
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Default.Check, null, tint = c.onMint, modifier = Modifier.size(30.dp)) }
+        ) {
+            // White, not `onMint` — this disc only ever appears on the dark
+            // camera surface, where the Midnight near-black check would sink.
+            Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(26.dp))
+        }
     }
 }
 
 @Composable
 private fun CheckRow(label: String, done: Boolean, active: Boolean) {
+    val c = DS.colors
+    val shape = RoundedCornerShape(7.dp)
     val transition = rememberInfiniteTransition(label = "checkRow")
-    val pulse by transition.animateFloat(0.75f, 1f, infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "pulse")
-    val alpha by animateFloatAsState(if (done || active) 1f else 0.45f, tween(500), label = "rowAlpha")
+    val pulse by transition.animateFloat(
+        .55f, 1f,
+        infiniteRepeatable(tween(1100, easing = DS.motion.gentle), RepeatMode.Reverse),
+        label = "pulse",
+    )
+    val alpha by animateFloatAsState(if (done || active) 1f else .45f, DS.motion.normal(), label = "rowAlpha")
     Row(
         Modifier.fillMaxWidth().alpha(alpha),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
         when {
             done -> Box(
-                Modifier.size(20.dp).clip(RoundedCornerShape(8.dp)).background(ScanInk.locked.copy(alpha = .16f)),
+                Modifier.size(20.dp).clip(shape).background(c.mint.copy(alpha = .16f)),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Default.Check, null, tint = ScanInk.hintLocked, modifier = Modifier.size(11.dp)) }
-            active -> Box(
-                Modifier.size(20.dp).alpha(pulse)
-                    .border(2.dp, ScanInk.locked, RoundedCornerShape(8.dp)),
-            )
-            else -> Box(
-                Modifier.size(20.dp).border(2.dp, Color.White.copy(alpha = .18f), RoundedCornerShape(8.dp)),
-            )
+            ) { Icon(Icons.Default.Check, null, tint = c.mint, modifier = Modifier.size(11.dp)) }
+            active -> Box(Modifier.size(20.dp).alpha(pulse).border(2.dp, c.mint, shape))
+            else -> Box(Modifier.size(20.dp).border(2.dp, ScanInk.hairline, shape))
         }
         Text(
-            label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            label, style = DS.type.bodySmall,
             color = when {
-                done -> Color(0xFFB9CEC0)
-                active -> ScanInk.paper
-                else -> ScanInk.paper.copy(alpha = .4f)
+                done -> ScanInk.label
+                active -> ScanInk.headline
+                else -> ScanInk.hint
             },
         )
     }
 }
 
-// MARK: - Results sheet
+// MARK: - Result panel
 
 @Composable
 private fun ResultsSheet(
@@ -1161,77 +1205,86 @@ private fun ResultsSheet(
     onPick: (ScanCandidate) -> Unit, onTryAgain: () -> Unit, onDismiss: () -> Unit,
 ) {
     val c = DS.colors
+    val best = matches.firstOrNull()
     ModalBottomSheet(
-        onDismissRequest = onDismiss, containerColor = c.bg2,
+        onDismissRequest = onDismiss, containerColor = c.bg3,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp), dragHandle = { SheetDragHandle() },
+        shape = DS.radius.sheet, dragHandle = { SheetDragHandle() },
+        scrimColor = c.scrim,
     ) {
-        Column(Modifier.fillMaxWidth().padding(bottom = 22.dp)) {
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(top = 6.dp, bottom = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Box(
-                    Modifier.size(40.dp).clip(RoundedCornerShape(16.dp))
-                        .background(c.mint.copy(alpha = .12f)).appearFluidly(0),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        if (matches.isEmpty()) Icons.Default.CenterFocusWeak else Icons.Default.Check,
-                        null, tint = if (matches.isEmpty()) c.ink3 else c.mint, modifier = Modifier.size(19.dp),
+        Column(Modifier.fillMaxWidth().padding(horizontal = DS.space.gutter).padding(bottom = 28.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                ResultChip(
+                    stringResource(if (best == null) R.string.scan_no_confident else R.string.scan_confirm_title),
+                    tint = if (best == null) c.ink3 else c.mint,
+                    labelTint = if (best == null) c.ink2 else c.mint2,
+                )
+                Spacer(Modifier.weight(1f))
+                best?.let {
+                    Text(
+                        "${(it.confidence * 100).roundToInt().coerceIn(0, 100)}%",
+                        color = c.ink2, style = DS.type.labelSmall,
                     )
+                    Spacer(Modifier.width(5.dp))
+                    Text(stringResource(R.string.scan_match_label), color = c.ink3, style = DS.type.kickerSmall)
                 }
-                Text(
-                    stringResource(if (matches.isEmpty()) R.string.scan_no_confident else R.string.scan_confirm_title),
-                    color = c.ink, fontSize = 21.sp, fontWeight = FontWeight.Black,
-                    textAlign = TextAlign.Center, modifier = Modifier.appearFluidly(1),
-                )
-                Text(
-                    stringResource(if (isAIResult) R.string.scan_ai_verify else R.string.scan_verify),
-                    color = c.ink3, fontSize = 13.sp, textAlign = TextAlign.Center,
-                )
             }
+            Spacer(Modifier.height(15.dp))
 
-            if (matches.isEmpty()) {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 26.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Icon(Icons.Default.HelpOutline, null, tint = c.ink3, modifier = Modifier.size(34.dp))
-                    Spacer(Modifier.height(8.dp))
-                    Text(stringResource(R.string.scan_none_title), color = c.ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Spacer(Modifier.height(4.dp))
+            // The two-tone display line: what was read, then how strong it is.
+            Text(
+                if (best == null) androidx.compose.ui.text.AnnotatedString(stringResource(R.string.scan_none_title))
+                else buildAnnotatedString {
+                    append(best.name)
+                    best.strengthText?.let { withStyle(SpanStyle(color = c.ink3)) { append(" $it") } }
+                },
+                color = c.ink, style = DS.type.displaySmall,
+            )
+            Spacer(Modifier.height(16.dp))
+
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (best == null) {
                     Text(
                         stringResource(if (searchedOnline) R.string.scan_none_online else R.string.scan_none_local),
-                        color = c.ink2, fontSize = 13.sp, textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 20.dp),
+                        color = c.ink2, style = DS.type.body,
                     )
-                }
-            } else {
-                Column(
-                    Modifier.verticalScroll(rememberScrollState()).weight(1f, fill = false)
-                        .padding(horizontal = 18.dp).padding(top = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    BestMatchCard(matches.first()) { onPick(matches.first()) }
+                } else {
+                    // The eyebrow is what separates the read the app trusts
+                    // from the alternatives listed under it.
+                    SectionLabel(stringResource(R.string.scan_best_match))
+                    ScanFieldsCard(best)
+                    best.note?.let { Text(it, color = c.ink2, style = DS.type.captionSmall) }
                     matches.drop(1).forEachIndexed { index, candidate ->
                         RunnerUpRow(candidate, Modifier.appearFluidly(2 + index)) { onPick(candidate) }
                     }
                 }
             }
 
+            Spacer(Modifier.height(16.dp))
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 14.dp),
+                Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
             ) {
-                errorMessage?.let {
-                    Text(it, color = c.coral, fontSize = 12.5.sp, textAlign = TextAlign.Center)
-                } ?: run {
-                    if (isAIResult) Text(
+                if (errorMessage != null) {
+                    Text(errorMessage, color = c.coral, style = DS.type.captionSmall, textAlign = TextAlign.Center)
+                } else if (isAIResult) {
+                    Text(
                         stringResource(R.string.scan_ai_remaining, aiRemaining),
-                        color = c.ink3, fontSize = 11.5.sp, textAlign = TextAlign.Center,
+                        color = c.ink3, style = DS.type.captionSmall, textAlign = TextAlign.Center,
+                    )
+                }
+                Text(
+                    stringResource(if (isAIResult) R.string.scan_ai_verify else R.string.scan_verify),
+                    color = c.ink3, style = DS.type.captionSmall, textAlign = TextAlign.Center,
+                )
+                best?.let {
+                    PrimaryButton(
+                        stringResource(R.string.scan_use_match), { onPick(it) },
+                        Modifier.fillMaxWidth(), leading = Icons.Default.Check,
                     )
                 }
                 GhostButton(stringResource(R.string.scan_try_again), onTryAgain, Modifier.fillMaxWidth())
@@ -1240,128 +1293,90 @@ private fun ResultsSheet(
     }
 }
 
-/** The hero result: aurora ring, confidence bar, verification chips, CTA. */
+/** One extracted field: a tile, an uppercase name, and the reading itself. */
+private data class ScanField(val icon: ImageVector, val tint: Color, val label: String, val value: String?)
+
 @Composable
-private fun BestMatchCard(candidate: ScanCandidate, onPick: () -> Unit) {
+private fun ScanFieldsCard(candidate: ScanCandidate) {
     val c = DS.colors
     val context = LocalContext.current
-    val interaction = remember { MutableInteractionSource() }
-    val haptics = rememberHaptics()
+    val source = stringResource(
+        when (candidate.source) {
+            ScanCandidate.Source.CATALOG -> R.string.scan_source_catalog
+            ScanCandidate.Source.RXNORM -> R.string.scan_source_rxnorm
+            ScanCandidate.Source.AI -> R.string.scan_source_ai
+        },
+    )
+    val matchLabel = stringResource(R.string.scan_match_label)
+    val alias = candidate.detail?.let { stringResource(R.string.scan_matched_alias, it) }
     val percent = (candidate.confidence * 100).roundToInt().coerceIn(0, 100)
-    var grown by remember { mutableStateOf(false) }
-    LaunchedEffect(candidate.id) { delay(300); grown = true }
-    val bar by animateFloatAsState(if (grown) percent / 100f else 0f, tween(900), label = "confidence")
-
-    Box(Modifier.fillMaxWidth().padding(top = 10.dp)) {
-        Column(
-            Modifier.fillMaxWidth().pressScale(interaction, 0.985f)
-                .auroraBorder(24.dp, 2.5.dp)
-                .clip(RoundedCornerShape(24.dp)).background(c.bg3)
-                .clickable(interaction, ripple()) { haptics.tap(); onPick() }
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(13.dp),
-            ) {
-                IconTile(formIcon(candidate.form ?: MedicationForm.other), c.cyan, 50.dp)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(candidate.name, color = c.ink, fontSize = 17.sp, fontWeight = FontWeight.Black)
-                    Text(
-                        listOfNotNull(
-                            candidate.strengthText, candidate.form?.title(context),
-                            stringResource(
-                                when (candidate.source) {
-                                    ScanCandidate.Source.CATALOG -> R.string.scan_source_catalog
-                                    ScanCandidate.Source.RXNORM -> R.string.scan_source_rxnorm
-                                    ScanCandidate.Source.AI -> R.string.scan_source_ai
-                                },
-                            ),
-                        ).joinToString(" · "),
-                        color = c.ink3, fontSize = 12.5.sp,
-                    )
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("$percent%", color = c.mint, fontSize = 18.sp, fontWeight = FontWeight.Black)
-                    Text(
-                        stringResource(R.string.scan_match_label),
-                        color = c.ink3, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp,
-                    )
-                }
-            }
-            Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)).background(c.glass2)) {
-                Box(Modifier.fillMaxWidth(bar).fillMaxHeight().clip(RoundedCornerShape(50)).background(c.gradient))
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                candidate.category?.let { ResultChip(it.uppercase(), c.cyan, c.cyan.copy(alpha = .1f), bold = true) }
-                candidate.detail?.let {
-                    ResultChip(stringResource(R.string.scan_matched_alias, it), c.ink2, c.glass2)
-                }
-                candidate.form?.let { ResultChip(it.title(context), c.ink2, c.glass2) }
-            }
-            candidate.note?.let {
-                Text(it, color = c.ink2, fontSize = 12.5.sp, lineHeight = 18.sp)
-            }
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(c.gradient).padding(vertical = 13.dp),
-                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    stringResource(R.string.scan_use_match),
-                    color = c.onMint, fontSize = 14.5.sp, fontWeight = FontWeight.Bold,
-                )
-                Spacer(Modifier.width(8.dp))
-                Icon(Icons.Default.ArrowForward, null, tint = c.onMint, modifier = Modifier.size(14.dp))
-            }
+    val fields = buildList {
+        add(
+            ScanField(
+                formIcon(candidate.form ?: MedicationForm.other), c.cyan, source,
+                candidate.form?.title(context) ?: candidate.strengthText,
+            ),
+        )
+        add(ScanField(Icons.Default.AutoAwesome, c.mint, matchLabel, "$percent%"))
+        when {
+            candidate.category != null -> add(ScanField(Icons.Default.Category, c.amber, candidate.category, alias))
+            alias != null -> add(ScanField(Icons.Default.Search, c.amber, alias, null))
         }
-        // Rides the top edge of the card, like the design's floating tag.
-        Row(
-            Modifier.align(Alignment.TopStart).offset(x = 16.dp)
-                .clip(RoundedCornerShape(50)).background(c.gradient)
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Icon(Icons.Default.AutoAwesome, null, tint = c.onMint, modifier = Modifier.size(9.dp))
-            Text(
-                stringResource(R.string.scan_best_match),
-                color = c.onMint, fontSize = 9.5.sp, fontWeight = FontWeight.Black, letterSpacing = 0.6.sp,
-            )
+    }
+    SurfaceCard(radius = 24.dp) {
+        fields.forEachIndexed { index, field ->
+            if (index > 0) RowDivider()
+            Row(
+                Modifier.fillMaxWidth().appearFluidly(index).padding(horizontal = 16.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                IconTile(field.icon, field.tint, 32.dp)
+                Text(
+                    field.label.uppercase(), color = c.ink2, style = DS.type.kickerSmall,
+                    modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+                field.value?.let {
+                    Text(it, color = c.ink, style = DS.type.rowTitleSmall, textAlign = TextAlign.End)
+                }
+            }
         }
     }
 }
 
+/** The panel's heading chip: a dot, then a wide-tracked label. */
 @Composable
-private fun ResultChip(text: String, ink: Color, background: Color, bold: Boolean = false) {
-    Text(
-        text, color = ink, fontSize = 10.sp,
-        fontWeight = if (bold) FontWeight.Black else FontWeight.Bold,
-        letterSpacing = if (bold) 0.5.sp else 0.sp,
-        modifier = Modifier.clip(RoundedCornerShape(50)).background(background)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-    )
+private fun ResultChip(text: String, tint: Color, labelTint: Color) {
+    Row(
+        Modifier.clip(DS.radius.pill).background(tint.copy(alpha = .10f))
+            .border(1.dp, tint.copy(alpha = .26f), DS.radius.pill)
+            .padding(horizontal = 13.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Box(Modifier.size(6.dp).clip(CircleShape).background(tint))
+        Text(text.uppercase(), color = labelTint, style = DS.type.kickerSmall)
+    }
 }
 
 @Composable
 private fun RunnerUpRow(candidate: ScanCandidate, modifier: Modifier = Modifier, onPick: () -> Unit) {
     val c = DS.colors
     val percent = (candidate.confidence * 100).roundToInt().coerceIn(0, 100)
-    var grown by remember { mutableStateOf(false) }
-    LaunchedEffect(candidate.id) { delay(450); grown = true }
-    val bar by animateFloatAsState(if (grown) percent / 100f else 0f, tween(900), label = "runnerUp")
-    GlassCard(modifier.fillMaxWidth(), radius = 20.dp, onClick = onPick, contentPadding = PaddingValues(horizontal = 15.dp, vertical = 13.dp)) {
+    GlassCard(
+        modifier.fillMaxWidth(), radius = 22.dp, onClick = onPick,
+        contentPadding = PaddingValues(horizontal = 15.dp, vertical = 13.dp),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-            IconTile(formIcon(candidate.form ?: MedicationForm.other), c.ink3, 42.dp)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(candidate.name, color = c.ink, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-                candidate.note?.let { Text(it, color = c.ink3, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(50)).background(c.glass2)) {
-                    Box(Modifier.fillMaxWidth(bar).fillMaxHeight().clip(RoundedCornerShape(50)).background(c.ink3.copy(alpha = .55f)))
+            IconTile(formIcon(candidate.form ?: MedicationForm.other), c.ink3, 38.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(candidate.name, color = c.ink, style = DS.type.rowTitleSmall)
+                candidate.note?.let {
+                    Text(it, color = c.ink3, style = DS.type.captionSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Text("$percent%", color = c.ink3, fontSize = 13.sp, fontWeight = FontWeight.Black)
+            Text("$percent%", color = c.ink3, style = DS.type.labelSmall)
+            Chevron()
         }
     }
 }
@@ -1373,20 +1388,31 @@ private fun PermissionScreen(title: String, message: String, showsSettingsButton
         Modifier.fillMaxSize().padding(horizontal = 40.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
-        Icon(Icons.Default.PhotoCamera, null, tint = Color.White.copy(.7f), modifier = Modifier.size(40.dp))
-        Spacer(Modifier.height(14.dp))
-        Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 22.sp, textAlign = TextAlign.Center)
+        Box(
+            Modifier.size(56.dp).clip(CircleShape).background(ScanInk.chipFill)
+                .border(1.dp, ScanInk.chipLine, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Default.PhotoCamera, null, tint = ScanInk.label, modifier = Modifier.size(22.dp)) }
+        Spacer(Modifier.height(18.dp))
+        Text(title, color = ScanInk.headline, style = DS.type.displaySmall, textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
-        Text(message, color = Color.White.copy(.7f), fontSize = 14.sp, textAlign = TextAlign.Center)
+        Text(message, color = ScanInk.hint, style = DS.type.body, textAlign = TextAlign.Center)
         if (showsSettingsButton) {
-            Spacer(Modifier.height(20.dp))
-            PrimaryButton(stringResource(R.string.scan_open_settings), {
-                runCatching {
-                    context.startActivity(
-                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
-                    )
-                }
-            }, Modifier.padding(horizontal = 20.dp).fillMaxWidth())
+            Spacer(Modifier.height(22.dp))
+            // The ink pill would disappear into this near-black ground in
+            // Daylight, so the settings CTA wears the camera chrome instead.
+            GhostButton(
+                stringResource(R.string.scan_open_settings),
+                {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
+                        )
+                    }
+                },
+                Modifier.padding(horizontal = 20.dp).fillMaxWidth(),
+                tint = Color.White, borderTint = ScanInk.chipLine, fillTint = ScanInk.chipFill,
+            )
         }
     }
 }

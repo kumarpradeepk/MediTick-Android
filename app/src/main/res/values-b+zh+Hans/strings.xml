@@ -522,6 +522,8 @@
     <string name="settings_notif_permission_sub">点按以允许提醒</string>
     <string name="settings_notif_status">通知状态</string>
     <string name="settings_notif_status_sub">打开 Android 通知设置</string>
+    <string name="settings_notif_status_off_sub">通知已被屏蔽，提醒无法送达。点按以重新开启。</string>
+    <string name="settings_notif_status_off_badge">已关闭</string>
     <string name="settings_dose_reminders">用药提醒</string>
     <string name="settings_dose_reminders_sub">每次用药都会通知</string>
     <string name="settings_follow_up">追加提醒</string>
@@ -555,6 +557,15 @@
     <string name="settings_erase_sub">所有药品、计划与记录</string>
     <string name="settings_erase_title">清除全部数据？</string>
     <string name="settings_erase_body">这会从本机永久删除所有药品、处方和历史记录。</string>
+    <string name="settings_import_confirm_title">替换全部数据？</string>
+    <string name="settings_import_confirm_body">导入会用备份的内容替换本机现有数据（%1$s和%2$s）。此操作无法撤销。</string>
+    <string name="settings_import_confirm_action">替换我的数据</string>
+    <plurals name="settings_import_confirm_medications">
+        <item quantity="other">%1$d 种药品</item>
+    </plurals>
+    <plurals name="settings_import_confirm_logs">
+        <item quantity="other">%1$d 条用药记录</item>
+    </plurals>
     <string name="settings_msg_link_failed">无法打开该链接。</string>
     <string name="settings_msg_exported">备份已导出。</string>
     <string name="settings_msg_export_failed">备份导出失败。</string>

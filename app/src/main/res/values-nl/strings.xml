@@ -546,6 +546,8 @@
     <string name="settings_notif_permission_sub">Tik om herinneringen toe te staan</string>
     <string name="settings_notif_status">Meldingsstatus</string>
     <string name="settings_notif_status_sub">Open de meldingsinstellingen van Android</string>
+    <string name="settings_notif_status_off_sub">Meldingen zijn geblokkeerd — geen enkele herinnering bereikt je. Tik om ze weer aan te zetten.</string>
+    <string name="settings_notif_status_off_badge">Uit</string>
     <string name="settings_dose_reminders">Dosisherinneringen</string>
     <string name="settings_dose_reminders_sub">Een melding bij elke dosis</string>
     <string name="settings_follow_up">Vervolgherinnering</string>
@@ -580,6 +582,17 @@
     <string name="settings_erase_sub">Elk medicijn, plan en logboek</string>
     <string name="settings_erase_title">Alles wissen?</string>
     <string name="settings_erase_body">Dit verwijdert alle medicijnen, recepten en historie definitief van dit apparaat.</string>
+    <string name="settings_import_confirm_title">Alles vervangen?</string>
+    <string name="settings_import_confirm_body">Importeren vervangt wat er op dit apparaat staat — %1$s en %2$s — door de inhoud van de back-up. Dit kun je niet ongedaan maken.</string>
+    <string name="settings_import_confirm_action">Mijn gegevens vervangen</string>
+    <plurals name="settings_import_confirm_medications">
+        <item quantity="one">%1$d medicijn</item>
+        <item quantity="other">%1$d medicijnen</item>
+    </plurals>
+    <plurals name="settings_import_confirm_logs">
+        <item quantity="one">%1$d dosisregistratie</item>
+        <item quantity="other">%1$d dosisregistraties</item>
+    </plurals>
     <string name="settings_msg_link_failed">Kon die link niet openen.</string>
     <string name="settings_msg_exported">Back-up geëxporteerd.</string>
     <string name="settings_msg_export_failed">Kon de back-up niet exporteren.</string>

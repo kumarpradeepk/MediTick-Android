@@ -14,8 +14,10 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -33,6 +35,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.annotation.StringRes
 import com.kabi.pillpal.meditick.R
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kabi.pillpal.meditick.billing.BillingManager
 import com.kabi.pillpal.meditick.data.AppRepository
@@ -93,7 +96,8 @@ fun MediTickApp(
         },
         label = "routes",
     ) { (current, _) ->
-        Box(Modifier.fillMaxSize()) {
+        // Each pushed route assembles once, on arrival.
+        Box(Modifier.fillMaxSize()) { ScreenEntrance {
             when (current) {
                 Route.Main -> MainShell(
                     repository, settings, billing, navigate, requestNotificationPermission,
@@ -122,7 +126,7 @@ fun MediTickApp(
                 )
                 Route.Paywall -> PaywallScreen(billing, onClose = back)
             }
-        }
+        } }
     }
 }
 
@@ -154,7 +158,7 @@ private fun MainShell(
                     fadeOut(tween(140))
             },
             label = "tabs",
-        ) { active ->
+        ) { active -> ScreenEntrance {
             when (active) {
                 MainTab.TODAY -> TodayScreen(repository,
                     onAdd = { showAddChoice = true },
@@ -174,7 +178,7 @@ private fun MainShell(
                 MainTab.SETTINGS -> SettingsScreen(repository, settings, billing,
                     onShowPaywall = { navigate(Route.Paywall) }, requestNotificationPermission = requestNotificationPermission)
             }
-        }
+        } }
         Dock(
             selected = tab, onSelect = onTabSelected,
             onAdd = { showAddChoice = true },
@@ -185,26 +189,26 @@ private fun MainShell(
     if (showAddChoice) ModalBottomSheet(
         onDismissRequest = { showAddChoice = false }, containerColor = DS.colors.bg3,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), dragHandle = { SheetDragHandle() },
+        shape = DS.radius.sheet, dragHandle = { SheetDragHandle() }, scrimColor = DS.colors.scrim,
     ) {
-        Column(Modifier.padding(horizontal = 22.dp).padding(bottom = 30.dp)) {
-            Text(stringResource(R.string.add_sheet_title), style = MaterialTheme.typography.titleLarge, color = DS.colors.ink, modifier = Modifier.appearFluidly(0))
-            Spacer(Modifier.height(14.dp))
+        ScreenEntrance { Column(Modifier.padding(horizontal = 22.dp).padding(bottom = 30.dp)) {
+            Text(stringResource(R.string.add_sheet_title), style = DS.type.sheetTitle, color = DS.colors.ink, modifier = Modifier.appearFluidly(0))
+            Spacer(Modifier.height(15.dp))
             InstantScanCard(
                 title = stringResource(R.string.scan_instant_title),
                 subtitle = stringResource(R.string.scan_local_identifying),
                 modifier = Modifier.appearFluidly(1),
-                radius = 22.dp, borderWidth = 2.dp,
+                radius = 22.dp, borderWidth = 1.dp,
             ) { openAddMedication(true) }
             Spacer(Modifier.height(9.dp))
-            AddChoiceRow(Icons.Default.Description, DS.colors.violet, stringResource(R.string.add_sheet_prescription), stringResource(R.string.add_sheet_prescription_sub), Modifier.appearFluidly(2)) {
+            AddChoiceRow(Icons.Default.Description, DS.colors.cyan, stringResource(R.string.add_sheet_prescription), stringResource(R.string.add_sheet_prescription_sub), Modifier.appearFluidly(2)) {
                 showAddChoice = false; showPrescriptionEditor = true
             }
             Spacer(Modifier.height(9.dp))
-            AddChoiceRow(Icons.Default.Medication, DS.colors.mint, stringResource(R.string.add_sheet_medication), stringResource(R.string.add_sheet_medication_sub), Modifier.appearFluidly(3)) {
+            AddChoiceRow(Icons.Default.Medication, DS.colors.amber, stringResource(R.string.add_sheet_medication), stringResource(R.string.add_sheet_medication_sub), Modifier.appearFluidly(3)) {
                 openAddMedication(false)
             }
-        }
+        } }
     }
     if (showPrescriptionEditor) PrescriptionEditor(null, { showPrescriptionEditor = false }) { value, _ ->
         repository.addPrescription(value); showPrescriptionEditor = false
@@ -216,41 +220,83 @@ private fun AddChoiceRow(
     icon: ImageVector, tint: androidx.compose.ui.graphics.Color, title: String, subtitle: String,
     modifier: Modifier = Modifier, onClick: () -> Unit,
 ) {
-    GlassCard(modifier.fillMaxWidth(), radius = 20.dp, onClick = onClick, contentPadding = PaddingValues(16.dp)) {
+    GlassCard(modifier.fillMaxWidth(), radius = 22.dp, onClick = onClick, contentPadding = PaddingValues(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconTile(icon, tint, 44.dp); Spacer(Modifier.width(13.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = DS.colors.ink)
-                Text(subtitle, color = DS.colors.ink3, style = MaterialTheme.typography.bodySmall)
+            IconTile(icon, tint, 42.dp); Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = DS.type.rowTitleSmall, color = DS.colors.ink)
+                Text(subtitle, color = DS.colors.ink2, style = DS.type.captionSmall)
             }
-            Icon(Icons.Default.ChevronRight, null, tint = DS.colors.ink3)
+            Chevron()
         }
     }
 }
 
+private val DOCK_HEIGHT = 72.dp
+private val DOCK_INSET = 8.dp
+private val FAB_SIZE = 56.dp
+private val FAB_MARGIN = 7.dp
+private val LOZENGE_WIDTH = 48.dp
+
+/**
+ * The floating dock. Its one moving part is the ink lozenge, which slides
+ * behind the active tab's icon rather than fading in place — that single
+ * continuous element is what tells you the tabs are one row and not four
+ * separate buttons.
+ */
 @Composable
 private fun Dock(selected: MainTab, onSelect: (MainTab) -> Unit, onAdd: () -> Unit, modifier: Modifier = Modifier) {
     val c = DS.colors
     val haptics = rememberHaptics()
     val addInteraction = remember { MutableInteractionSource() }
-    Row(
-        modifier.padding(horizontal = 16.dp, vertical = 10.dp).navigationBarsPadding()
-            .height(70.dp).fillMaxWidth().shadow(22.dp, RoundedCornerShape(26.dp))
-            .clip(RoundedCornerShape(26.dp)).background(c.dockBg).padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val addPressed by addInteraction.collectIsPressedAsState()
+    // The plus turns a quarter as it is pressed — the same gesture that opens
+    // the sheet also previews the "close" affordance it will become.
+    val addRotation by animateFloatAsState(
+        if (addPressed) 90f else 0f, DS.motion.sprung(), label = "fabTurn",
+    )
+
+    BoxWithConstraints(
+        modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp).navigationBarsPadding()
+            .fillMaxWidth().height(DOCK_HEIGHT)
+            .shadow(20.dp, DS.radius.dock, ambientColor = c.ink.copy(.28f), spotColor = c.ink.copy(.28f))
+            .clip(DS.radius.dock).background(c.dockBg)
+            .border(1.dp, c.line, DS.radius.dock),
     ) {
-        DockItem(MainTab.TODAY, selected, onSelect, Modifier.weight(1f))
-        DockItem(MainTab.CARE, selected, onSelect, Modifier.weight(1f))
+        // Four equal tab slots with the FAB spliced between the second and third.
+        val slotWidth = (maxWidth - DOCK_INSET * 2 - FAB_SIZE - FAB_MARGIN * 2) / 4
+        val order = listOf(MainTab.TODAY, MainTab.CARE, MainTab.PROGRESS, MainTab.SETTINGS)
+        fun centerOf(index: Int): Dp {
+            val before = if (index < 2) 0.dp else FAB_SIZE + FAB_MARGIN * 2
+            return DOCK_INSET + before + slotWidth * (index + 0.5f)
+        }
+        val lozengeLeft by animateDpAsState(
+            centerOf(order.indexOf(selected)) - LOZENGE_WIDTH / 2,
+            DS.motion.sprung(), label = "dockLozenge",
+        )
         Box(
-            Modifier.padding(horizontal = 6.dp).size(58.dp)
-                .pressScale(addInteraction, 0.9f)
-                .shadow(15.dp, RoundedCornerShape(22.dp), ambientColor = c.glow.copy(.6f), spotColor = c.glow.copy(.6f))
-                .clip(RoundedCornerShape(22.dp)).background(c.gradient)
-                .clickable(addInteraction, ripple(color = androidx.compose.ui.graphics.Color.White)) { haptics.tap(); onAdd() },
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Default.Add, stringResource(R.string.add_sheet_medication), tint = c.onMint, modifier = Modifier.size(27.dp)) }
-        DockItem(MainTab.PROGRESS, selected, onSelect, Modifier.weight(1f))
-        DockItem(MainTab.SETTINGS, selected, onSelect, Modifier.weight(1f))
+            Modifier.offset(x = lozengeLeft, y = 14.dp)
+                .size(LOZENGE_WIDTH, 26.dp)
+                .clip(RoundedCornerShape(12.dp)).background(c.ink),
+        )
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = DOCK_INSET),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            DockItem(MainTab.TODAY, selected, onSelect, Modifier.weight(1f))
+            DockItem(MainTab.CARE, selected, onSelect, Modifier.weight(1f))
+            Box(
+                Modifier.padding(horizontal = FAB_MARGIN).size(FAB_SIZE)
+                    .pressScale(addInteraction, PRESS_ICON)
+                    .graphicsLayer { rotationZ = addRotation }
+                    .shadow(14.dp, DS.radius.fab, ambientColor = c.mint.copy(.6f), spotColor = c.mint.copy(.6f))
+                    .clip(DS.radius.fab).background(c.mint)
+                    .clickable(addInteraction, ripple(color = c.onMint)) { haptics.tap(); onAdd() },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Default.Add, stringResource(R.string.add_sheet_medication), tint = c.onMint, modifier = Modifier.size(24.dp)) }
+            DockItem(MainTab.PROGRESS, selected, onSelect, Modifier.weight(1f))
+            DockItem(MainTab.SETTINGS, selected, onSelect, Modifier.weight(1f))
+        }
     }
 }
 
@@ -260,28 +306,25 @@ private fun DockItem(item: MainTab, selected: MainTab, onSelect: (MainTab) -> Un
     val c = DS.colors
     val haptics = rememberHaptics()
     val interaction = remember { MutableInteractionSource() }
-    // The active pill fades in and the icon takes a small springy hop.
-    val pillAlpha by animateFloatAsState(if (active) 1f else 0f, tween(220), label = "dockPill")
-    val iconScale by animateFloatAsState(
-        if (active) 1.12f else 1f,
-        spring(dampingRatio = 0.45f, stiffness = 600f), label = "dockIcon",
+    // Only the tints cross-fade; the lozenge behind supplies the movement.
+    val iconTint by androidx.compose.animation.animateColorAsState(
+        if (active) c.inkFg else c.ink2, DS.motion.normal(), label = "dockIconTint",
     )
-    val tint by androidx.compose.animation.animateColorAsState(if (active) c.mint else c.ink3, tween(220), label = "dockTint")
+    val labelTint by androidx.compose.animation.animateColorAsState(
+        if (active) c.ink else c.ink3, DS.motion.normal(), label = "dockLabelTint",
+    )
     Column(
-        modifier.fillMaxHeight()
+        modifier.fillMaxHeight().pressScale(interaction, 0.94f)
             .clickable(interaction, indication = null) { if (!active) { haptics.tick(); onSelect(item) } },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
-        Box(
-            Modifier.size(width = 46.dp, height = 30.dp).clip(RoundedCornerShape(12.dp))
-                .background(c.mint.copy(.13f * pillAlpha)),
-            contentAlignment = Alignment.Center,
-        ) {
+        Box(Modifier.height(26.dp), contentAlignment = Alignment.Center) {
             Icon(
-                if (active) item.selected else item.idle, stringResource(item.title), tint = tint,
-                modifier = Modifier.size(20.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale },
+                if (active) item.selected else item.idle, stringResource(item.title),
+                tint = iconTint, modifier = Modifier.size(20.dp),
             )
         }
-        Text(stringResource(item.title), style = MaterialTheme.typography.labelSmall, color = tint)
+        Spacer(Modifier.height(5.dp))
+        Text(stringResource(item.title), style = DS.type.tab, color = labelTint)
     }
 }

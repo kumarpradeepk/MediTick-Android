@@ -20,13 +20,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -36,8 +38,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -47,10 +52,13 @@ import com.kabi.pillpal.meditick.R
 import com.kabi.pillpal.meditick.billing.AIScanPurchaseIdentity
 import com.kabi.pillpal.meditick.formatMediumDate
 import com.kabi.pillpal.meditick.weekdayInitial
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.kabi.pillpal.meditick.data.AppRepository
 import com.kabi.pillpal.meditick.data.CatalogEntry
 import com.kabi.pillpal.meditick.data.DoseTimePresets
@@ -62,6 +70,7 @@ import com.kabi.pillpal.meditick.model.*
 import com.kabi.pillpal.meditick.ui.components.*
 import com.kabi.pillpal.meditick.ui.theme.DS
 import kotlinx.coroutines.delay
+import java.text.DecimalFormatSymbols
 import java.util.Calendar
 import java.util.UUID
 
@@ -156,7 +165,14 @@ fun MedicationFormScreen(
     var amount by remember { mutableStateOf(prettyNumber(existing?.schedule?.amountPerDose ?: 1.0)) }
     var ongoing by remember { mutableStateOf(existing?.schedule?.endDate == null) }
     var startDate by remember { mutableLongStateOf(existing?.schedule?.startDate ?: startOfToday()) }
-    var durationDays by remember { mutableIntStateOf(existing?.schedule?.endDate?.let { ((it - existing.schedule.startDate) / 86_400_000L).toInt().coerceAtLeast(1) } ?: 14) }
+    // Calendar days, not elapsed milliseconds: a course spanning a
+    // spring-forward is still as many days long as it was saved with.
+    var durationDays by remember {
+        mutableIntStateOf(
+            existing?.schedule?.endDate
+                ?.let { DoseEngine.calendarDayDistance(existing.schedule.startDate, it).coerceAtLeast(1) } ?: 14,
+        )
+    }
     var duplicateName by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf<Medication?>(null) }
     var showScan by remember { mutableStateOf(false) }
@@ -170,6 +186,13 @@ fun MedicationFormScreen(
 
     /** True once Instant Scan filled the basics — drives the AI-filled tags. */
     var prefilledFromScan by remember { mutableStateOf(false) }
+
+    // Free users get a few real scans before the gate — the feature is
+    // experienced, not just advertised. Shared by every door into the scanner.
+    fun startScan() {
+        if (ScanQuota.canStart(context, isPro)) showScan = true
+        else { haptics.warning(); onShowPaywall() }
+    }
 
     // Entering straight from a Home / Add New "Instant Scan" tap.
     LaunchedEffect(startWithScan) {
@@ -224,67 +247,70 @@ fun MedicationFormScreen(
             )
             return@ScreenBackground
         }
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            ScreenTopBar(
-                title = stringResource(if (existing == null) R.string.form_add_title else R.string.form_edit_title),
-                subtitle = stringResource(R.string.form_step, step + 1),
-                leadingIcon = Icons.Default.Close, leadingDescription = stringResource(R.string.action_close), onLeading = onClose,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-            )
-            // The step bar glides instead of jumping.
-            val stepProgress by animateFloatAsState((step + 1) / 3f, spring(dampingRatio = 0.9f, stiffness = 160f), label = "stepBar")
-            LinearProgressIndicator(progress = { stepProgress }, Modifier.fillMaxWidth().height(2.dp), color = DS.colors.mint, trackColor = DS.colors.line)
-            // Steps slide in from the side they came from.
-            AnimatedContent(
-                targetState = step, modifier = Modifier.weight(1f),
-                transitionSpec = {
-                    val forward = targetState > initialState
-                    (slideInHorizontally(spring(dampingRatio = 0.9f, stiffness = 380f)) { if (forward) it / 4 else -it / 4 } + fadeIn(tween(200))) togetherWith
-                        fadeOut(tween(140))
-                },
-                label = "formStep",
-            ) { active ->
-                when (active) {
-                    0 -> DescribeStep(describe, { describe = it }, catalog, presets,
-                        scanCaption = when {
-                            hasProScanAccess -> stringResource(R.string.scan_local_identifying)
-                            ScanQuota.remainingFree(context) > 0 -> stringResource(R.string.scan_card_caption_free, ScanQuota.remainingFree(context))
-                            else -> stringResource(R.string.scan_card_caption_locked)
-                        },
-                        onScan = {
-                            // Free users get a few real scans before the gate —
-                            // the feature is experienced, not just advertised.
-                            if (ScanQuota.canStart(context, hasProScanAccess)) showScan = true
-                            else { haptics.warning(); onShowPaywall() }
-                        },
-                        onSuggestion = { suggestion ->
-                            haptics.tick()
-                            name = suggestion.name
-                            suggestion.strengthText?.let(::parseStrength)?.let { strength = it.first; strengthUnit = it.second }
-                            suggestion.form?.let { form = it }
+        // The save bar floats over the scroll rather than sitting under it, so
+        // the last section fades beneath it instead of ending on a hard edge.
+        Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Column(Modifier.fillMaxSize().screenIn()) {
+                FormTopBar(
+                    title = stringResource(if (existing == null) R.string.form_add_title else R.string.form_edit_title),
+                    step = stringResource(R.string.form_step, step + 1),
+                    onCancel = onClose,
+                    // Editing never offered the scanner, and a match overwrites
+                    // the basics wholesale — so the pill stays on the describe
+                    // step, before there is anything typed to overwrite.
+                    onScan = if (existing == null && step == 0) ({ startScan() }) else null,
+                )
+                // The step bar glides instead of jumping.
+                val stepProgress by animateFloatAsState((step + 1) / 3f, spring(dampingRatio = 0.9f, stiffness = 160f), label = "stepBar")
+                LinearProgressIndicator(progress = { stepProgress }, Modifier.fillMaxWidth().height(2.dp), color = DS.colors.mint, trackColor = DS.colors.line)
+                // Steps slide in from the side they came from.
+                AnimatedContent(
+                    targetState = step, modifier = Modifier.weight(1f),
+                    transitionSpec = {
+                        val forward = targetState > initialState
+                        (slideInHorizontally(spring(dampingRatio = 0.9f, stiffness = 380f)) { if (forward) it / 4 else -it / 4 } + fadeIn(tween(200))) togetherWith
+                            fadeOut(tween(140))
+                    },
+                    label = "formStep",
+                ) { active ->
+                    when (active) {
+                        0 -> DescribeStep(describe, { describe = it }, catalog, presets,
+                            scanCaption = when {
+                                hasProScanAccess -> stringResource(R.string.scan_local_identifying)
+                                ScanQuota.remainingFree(context) > 0 -> stringResource(R.string.scan_card_caption_free, ScanQuota.remainingFree(context))
+                                else -> stringResource(R.string.scan_card_caption_locked)
+                            },
+                            onScan = { startScan() },
+                            onSuggestion = { suggestion ->
+                                haptics.tick()
+                                name = suggestion.name
+                                suggestion.strengthText?.let(::parseStrength)?.let { strength = it.first; strengthUnit = it.second }
+                                suggestion.form?.let { form = it }
+                                step = 1
+                            },
+                            onParsed = { parsed ->
+                            name = parsed.name; parsed.strength?.let { strength = it.first; strengthUnit = it.second }
+                            parsed.form?.let { form = it }; doses = parsed.doses
+                            parsed.durationDays?.let { durationDays = it; ongoing = false }
                             step = 1
-                        },
-                        onParsed = { parsed ->
-                        name = parsed.name; parsed.strength?.let { strength = it.first; strengthUnit = it.second }
-                        parsed.form?.let { form = it }; doses = parsed.doses
-                        parsed.durationDays?.let { durationDays = it; ongoing = false }
-                        step = 1
-                    })
-                    1 -> BasicsStep(prefilledFromScan, name, { name = it }, suggestions, { entry ->
-                        name = entry.name; form = entry.form
-                        entry.strengths.firstOrNull()?.let { parseStrength(it) }?.let { strength = it.first; strengthUnit = it.second }
-                    }, strength, { strength = it }, strengthUnit, { strengthUnit = it }, form, { form = it }, instructions, { instructions = it },
-                        trackStock, { trackStock = it }, stock, { stock = it }, alertAt, { alertAt = it },
-                        repository.prescriptions, associationId, { associationId = it })
-                    else -> RhythmStep(mode, { mode = it }, weekdays, { weekdays = it }, cycleOn, { cycleOn = it }, cycleOff, { cycleOff = it },
-                        dayInterval, { dayInterval = it }, startDate, { startDate = it },
-                        doses, { doses = it }, amount, { amount = it },
-                        ongoing, { ongoing = it }, durationDays, { durationDays = it }, presets, mealTimes, repository)
+                        })
+                        1 -> BasicsStep(prefilledFromScan, name, { name = it }, suggestions, { entry ->
+                            name = entry.name; form = entry.form
+                            entry.strengths.firstOrNull()?.let { parseStrength(it) }?.let { strength = it.first; strengthUnit = it.second }
+                        }, strength, { strength = it }, strengthUnit, { strengthUnit = it }, form, { form = it }, instructions, { instructions = it },
+                            trackStock, { trackStock = it }, stock, { stock = it }, alertAt, { alertAt = it },
+                            repository.prescriptions, associationId, { associationId = it })
+                        else -> RhythmStep(mode, { mode = it }, weekdays, { weekdays = it }, cycleOn, { cycleOn = it }, cycleOff, { cycleOff = it },
+                            dayInterval, { dayInterval = it }, startDate, { startDate = it },
+                            doses, { doses = it }, amount, { amount = it },
+                            ongoing, { ongoing = it }, durationDays, { durationDays = it }, presets, mealTimes, repository)
+                    }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            SaveBar(Modifier.align(Alignment.BottomCenter)) {
                 if (step > 0 && !(existing != null && step == 1)) {
                     RoundIconButton(Icons.Default.ArrowBack, stringResource(R.string.action_back), onClick = { step-- }, modifier = Modifier.size(52.dp))
+                    Spacer(Modifier.width(10.dp))
                 }
                 PrimaryButton(
                     if (step == 2) stringResource(if (existing == null) R.string.form_add_to_routine else R.string.form_save_changes)
@@ -300,24 +326,33 @@ fun MedicationFormScreen(
                             }
                             step = 1
                         } else if (step == 1) step = 2 else {
-                            val parsedStrength = strength.toDoubleOrNull()
+                            val parsedStrength = strength.decimalOrNull()
                             val duplicate = repository.duplicateMedication(name, parsedStrength, strengthUnit, existing?.id)
                             if (duplicate != null) { haptics.warning(); duplicateName = duplicate.name; return@PrimaryButton }
                             val schedule = buildSchedule(mode, weekdays, cycleOn, cycleOff, dayInterval, doses,
-                                amount.toDoubleOrNull() ?: 1.0, ongoing, durationDays, startDate, mealTimes)
+                                amount.decimalOrNull() ?: 1.0, ongoing, durationDays, startDate, mealTimes)
                             val medication = (existing ?: Medication()).copy(
                                 name = name.trim(), form = form, strengthValue = parsedStrength, strengthUnit = strengthUnit,
                                 colorName = existing?.colorName ?: PillColor.entries[(repository.medications.size) % PillColor.entries.size].name,
                                 schedule = schedule, prescriptionID = associationId,
                                 instructions = instructions.trim(), inventoryEnabled = trackStock,
-                                stock = stock.toDoubleOrNull() ?: 30.0, refillReminderThreshold = alertAt.toDoubleOrNull() ?: 7.0,
+                                stock = stock.decimalOrNull() ?: 30.0, refillReminderThreshold = alertAt.decimalOrNull() ?: 7.0,
                                 addedByScan = existing?.addedByScan ?: prefilledFromScan,
                             )
                             haptics.success()
                             if (existing == null) { repository.addMedication(medication); saved = medication }
                             else { repository.updateMedication(medication); onSaved() }
                         }
-                    }, modifier = Modifier.weight(1f), enabled = when (step) { 0 -> describe.trim().length > 2; 1 -> name.isNotBlank(); else -> mode == RhythmMode.AS_NEEDED || doses.isNotEmpty() },
+                    }, modifier = Modifier.weight(1f),
+                    // An empty weekday set is read as *every* day by the
+                    // engine — the opposite of what picking Specific Days
+                    // meant — so it cannot be saved, exactly as on iOS.
+                    enabled = when (step) {
+                        0 -> describe.trim().length > 2
+                        1 -> name.isNotBlank()
+                        else -> (mode != RhythmMode.SPECIFIC || weekdays.isNotEmpty()) &&
+                            (mode == RhythmMode.AS_NEEDED || doses.isNotEmpty())
+                    },
                     leading = if (step == 2) Icons.Default.Check else Icons.Default.ArrowForward,
                 )
             }
@@ -333,9 +368,207 @@ fun MedicationFormScreen(
     }
 }
 
+// ─────────────────────────── Chrome ───────────────────────────
+
+/**
+ * Cancel on the left, the screen's uppercase kicker in the middle, the scanner
+ * on the right — two hairline pills instead of round icon buttons, because at
+ * this width a bare glyph reads as decoration rather than a way out.
+ */
+@Composable
+private fun FormTopBar(title: String, step: String, onCancel: () -> Unit, onScan: (() -> Unit)?) {
+    val c = DS.colors
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = DS.space.gutter, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HairlinePill(stringResource(R.string.action_cancel), null, c.ink2, c.line3, c.bg3, onCancel)
+        Column(
+            Modifier.weight(1f).padding(horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(title.uppercase(), color = c.ink2, style = DS.type.kicker, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(step, color = c.ink3, style = DS.type.captionSmall, maxLines = 1)
+        }
+        if (onScan != null) {
+            HairlinePill(
+                stringResource(R.string.scan_instant_title), Icons.Default.DocumentScanner,
+                c.mint2, c.mint.copy(alpha = .30f), c.washGreenEnd, onScan,
+            )
+        }
+    }
+}
+
+/** The small capsule button the redesign uses for screen-level chrome. */
+@Composable
+private fun HairlinePill(
+    text: String, icon: ImageVector?, tint: Color, border: Color, fill: Color, onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val haptics = rememberHaptics()
+    Row(
+        Modifier.pressScale(interaction, PRESS_CONTROL)
+            .clip(DS.radius.pill).background(fill).border(1.dp, border, DS.radius.pill)
+            .clickable(interaction, ripple()) { haptics.tap(); onClick() }
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        icon?.let { Icon(it, null, tint = tint, modifier = Modifier.size(13.dp)); Spacer(Modifier.width(6.dp)) }
+        Text(text, color = tint, style = DS.type.labelSmall, maxLines = 1)
+    }
+}
+
+/**
+ * The floating commit bar. The scrim fades the page out under it rather than
+ * cutting it off, which is what lets the content scroll behind the button.
+ */
+@Composable
+private fun SaveBar(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    val c = DS.colors
+    Row(
+        modifier.fillMaxWidth()
+            .background(Brush.verticalGradient(0f to Color.Transparent, .34f to c.bg3.copy(alpha = .92f), 1f to c.bg3))
+            .padding(start = DS.space.gutter, end = DS.space.gutter, top = 26.dp, bottom = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
+}
+
+/** kicker + optional right-aligned summary, then the content it labels. */
+@Composable
+private fun FormSection(
+    label: String, modifier: Modifier = Modifier, trailing: String? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            SectionLabel(label)
+            if (trailing != null) {
+                Spacer(Modifier.weight(1f))
+                Text(trailing, color = DS.colors.ink2, style = DS.type.captionSmall)
+            }
+        }
+        Spacer(Modifier.height(DS.space.kicker))
+        content()
+    }
+}
+
+/**
+ * The step header: an eyebrow over the signature two-tone display line. Steps
+ * with no supporting sentence of their own land as a plain display title, which
+ * the design allows.
+ */
+@Composable
+private fun StepHeader(kicker: String, headline: String, continuation: String? = null, modifier: Modifier = Modifier) {
+    val c = DS.colors
+    Column(modifier.padding(horizontal = 2.dp)) {
+        SectionLabel(kicker)
+        Spacer(Modifier.height(9.dp))
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(color = c.ink)) { append(headline) }
+                continuation?.let { append("\n"); withStyle(SpanStyle(color = c.ink3)) { append(it) } }
+            },
+            style = DS.type.display,
+        )
+    }
+}
+
+/** A single-choice row: the disc fills with the accent, the row lifts to bg2. */
+@Composable
+private fun RadioRow(title: String, subtitle: String, selected: Boolean, onClick: () -> Unit) {
+    val c = DS.colors
+    val haptics = rememberHaptics()
+    val fill by animateColorAsState(if (selected) c.bg2 else c.bg3, DS.motion.quick(), label = "radioFill")
+    val ring by animateColorAsState(if (selected) c.mint else c.line2, DS.motion.quick(), label = "radioRing")
+    val disc by animateColorAsState(if (selected) c.mint else Color.Transparent, DS.motion.quick(), label = "radioDisc")
+    Row(
+        Modifier.fillMaxWidth().background(fill).clickable { haptics.tick(); onClick() }
+            .padding(horizontal = DS.space.rowPaddingH, vertical = DS.space.rowPaddingV),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(20.dp).clip(CircleShape).background(disc).border(1.5.dp, ring, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { if (selected) Box(Modifier.size(8.dp).clip(CircleShape).background(c.onMint)) }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = c.ink, style = DS.type.rowTitleSmall)
+            Text(subtitle, color = c.ink2, style = DS.type.captionSmall)
+        }
+    }
+}
+
+/** A nested panel inside a card — one hairline step lighter than its parent. */
+@Composable
+private fun NestedPanel(label: String, count: String?, content: @Composable ColumnScope.() -> Unit) {
+    val c = DS.colors
+    RowDivider()
+    Column(Modifier.fillMaxWidth().background(c.surface3)) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 11.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label.uppercase(), color = c.ink2, style = DS.type.kickerSmall)
+            if (count != null) {
+                Spacer(Modifier.weight(1f))
+                Text(count, color = c.ink2, style = DS.type.captionSmall)
+            }
+        }
+        content()
+    }
+}
+
+/** A catalog hit: tile, name, detail, and the form as an outlined badge. */
+@Composable
+private fun SuggestionRow(
+    icon: ImageVector, tint: Color, name: String, detail: String?, badge: String?,
+    index: Int, onClick: () -> Unit,
+) {
+    val c = DS.colors
+    if (index > 0) RowDivider()
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 11.dp)
+            .appearFluidly(index),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconTile(icon, tint, 34.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(name, color = c.ink, style = DS.type.rowTitleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!detail.isNullOrBlank()) {
+                Text(detail, color = c.ink2, style = DS.type.captionSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (badge != null) {
+            Spacer(Modifier.width(10.dp))
+            Text(
+                badge, color = c.ink2, style = DS.type.captionSmall, maxLines = 1,
+                modifier = Modifier.clip(DS.radius.pill).border(1.dp, c.line2, DS.radius.pill)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Chip dot identity per form. The dots reuse the app's four meanings — green,
+ * cyan, amber, coral — rather than inventing a colour per form.
+ */
+@Composable
+private fun formTint(form: MedicationForm): Color = when (form) {
+    MedicationForm.pill, MedicationForm.tablet, MedicationForm.gummy, MedicationForm.inhaler -> DS.colors.mint
+    MedicationForm.capsule, MedicationForm.drops, MedicationForm.spray -> DS.colors.cyan
+    MedicationForm.liquid, MedicationForm.patch, MedicationForm.powder -> DS.colors.amber
+    MedicationForm.injection -> DS.colors.coral
+    MedicationForm.cream, MedicationForm.other -> DS.colors.ink2
+}
+
 /**
  * The post-save celebration, mirroring the iOS success screen: confetti, a
- * springing gradient check tile, the medication's name, and the next move —
+ * springing accent check tile, the medication's name, and the next move —
  * done, add another, or the Pro gate when the free tier is already full.
  */
 @Composable
@@ -350,7 +583,7 @@ private fun SavedCelebration(
     Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         ConfettiBurst()
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 26.dp),
+            Modifier.fillMaxSize().padding(horizontal = 26.dp).screenIn(),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
         ) {
             AnimatedVisibility(
@@ -359,8 +592,8 @@ private fun SavedCelebration(
             ) {
                 Box(
                     Modifier.size(92.dp)
-                        .shadow(20.dp, RoundedCornerShape(32.dp), ambientColor = c.glow.copy(.5f), spotColor = c.glow.copy(.5f))
-                        .clip(RoundedCornerShape(32.dp)).background(c.gradient),
+                        .shadow(20.dp, DS.radius.hero, ambientColor = c.glow.copy(.5f), spotColor = c.glow.copy(.5f))
+                        .clip(DS.radius.hero).background(c.mint),
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Default.Check, null, tint = c.onMint, modifier = Modifier.size(44.dp)) }
             }
@@ -370,13 +603,13 @@ private fun SavedCelebration(
                     if (medication.prescriptionID != null) R.string.form_success_added_rx else R.string.form_success_scheduled,
                     medication.name,
                 ),
-                style = MaterialTheme.typography.headlineMedium, color = c.ink, textAlign = TextAlign.Center,
+                style = DS.type.displaySmall, color = c.ink, textAlign = TextAlign.Center,
                 modifier = Modifier.appearFluidly(1),
             )
             Spacer(Modifier.height(8.dp))
             Text(
                 medication.schedule.summary(context),
-                color = c.ink2, fontSize = 14.sp, textAlign = TextAlign.Center,
+                color = c.ink2, style = DS.type.body, textAlign = TextAlign.Center,
                 modifier = Modifier.appearFluidly(2),
             )
             Spacer(Modifier.height(30.dp))
@@ -401,9 +634,12 @@ private data class ParsedDraft(
     val doses: List<FormDose>, val durationDays: Int? = null,
 )
 
+// ─────────────────────────── Step 1 · describe ───────────────────────────
+
 @Composable
 private fun DescribeStep(text: String, onText: (String) -> Unit, catalog: MedicationCatalog, presets: DoseTimePresets, scanCaption: String, onScan: () -> Unit, onSuggestion: (DrugSuggestion) -> Unit, onParsed: (ParsedDraft) -> Unit) {
     val context = LocalContext.current
+    val c = DS.colors
     val parsed = remember(text, presets, context) { smartParse(context, text, catalog, presets) }
 
     // Search-as-you-type: the catalog answers instantly, RxTerms broadens
@@ -433,50 +669,55 @@ private fun DescribeStep(text: String, onText: (String) -> Unit, catalog: Medica
         onlineSuggestions = DrugSuggestions.online(nameQuery).filter { it.name.lowercase() !in seen }
     }
     val suggestions = (localSuggestions + indexSuggestions + onlineSuggestions).take(6)
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 22.dp, vertical = 22.dp)) {
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = DS.space.gutter, end = DS.space.gutter,
+            top = DS.space.screenTop, bottom = DS.space.dockClearance,
+        ),
+    ) {
         item {
-            SectionLabel(stringResource(R.string.describe_label))
-            Spacer(Modifier.height(8.dp)); Text(stringResource(R.string.describe_question), style = MaterialTheme.typography.headlineLarge, color = DS.colors.ink)
-            Spacer(Modifier.height(7.dp)); Text(stringResource(R.string.describe_hint), color = DS.colors.ink2)
-            Spacer(Modifier.height(22.dp))
-            MediTickTextField(text, onText, Modifier.fillMaxWidth(), minLines = 4, textStyle = LocalTextStyle.current.copy(fontSize = 18.sp),
-                placeholder = stringResource(R.string.describe_placeholder))
-            AnimatedVisibility(
-                suggestions.isNotEmpty(),
-                enter = expandVertically(spring(dampingRatio = 0.85f, stiffness = 380f)) + fadeIn(tween(200)),
-                exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
-            ) {
-                Column {
-                    Spacer(Modifier.height(10.dp))
-                    GlassCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 3.dp)) {
-                        suggestions.forEachIndexed { index, suggestion ->
-                            if (index > 0) RowDivider()
-                            Row(
-                                Modifier.fillMaxWidth().clickable { onSuggestion(suggestion) }
-                                    .padding(horizontal = 15.dp, vertical = 11.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                IconTile(formIcon(suggestion.form ?: MedicationForm.tablet), DS.colors.mint, 36.dp)
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(suggestion.name, color = DS.colors.ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                    Text(
-                                        listOfNotNull(
-                                            suggestion.strengthText,
-                                            suggestion.form?.title(context),
-                                            suggestion.detail,
-                                        ).joinToString(" · "),
-                                        color = DS.colors.ink3, fontSize = 12.sp,
-                                    )
-                                }
-                                Icon(Icons.Default.AddCircle, null, tint = DS.colors.mint, modifier = Modifier.size(22.dp))
+            StepHeader(
+                stringResource(R.string.describe_label), stringResource(R.string.describe_question),
+                stringResource(R.string.describe_hint), Modifier.appearFluidly(0),
+            )
+
+            Spacer(Modifier.height(DS.space.section))
+            SurfaceCard(Modifier.fillMaxWidth().appearFluidly(1)) {
+                MediTickTextField(
+                    text, onText, minLines = 4, textStyle = DS.type.title,
+                    placeholder = stringResource(R.string.describe_placeholder),
+                )
+                AnimatedVisibility(
+                    suggestions.isNotEmpty(),
+                    enter = expandVertically(spring(dampingRatio = 0.85f, stiffness = 380f)) + fadeIn(tween(200)),
+                    exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
+                ) {
+                    Column {
+                        NestedPanel(
+                            stringResource(R.string.scan_matches_title),
+                            pluralStringResource(R.plurals.care_medication_count, suggestions.size, suggestions.size),
+                        ) {
+                            suggestions.forEachIndexed { index, suggestion ->
+                                SuggestionRow(
+                                    formIcon(suggestion.form ?: MedicationForm.tablet),
+                                    formTint(suggestion.form ?: MedicationForm.tablet),
+                                    suggestion.name,
+                                    listOfNotNull(suggestion.strengthText, suggestion.detail).joinToString(" · "),
+                                    suggestion.form?.title(context),
+                                    index,
+                                ) { onSuggestion(suggestion) }
                             }
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(14.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+
+            Spacer(Modifier.height(DS.space.card))
+            FlowRow(
+                Modifier.appearFluidly(2),
+                horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
                 listOf(
                     R.string.describe_chip_morning, R.string.describe_chip_twice, R.string.describe_chip_before,
                     R.string.describe_chip_after, R.string.describe_chip_9pm, R.string.describe_chip_500mg,
@@ -484,40 +725,46 @@ private fun DescribeStep(text: String, onText: (String) -> Unit, catalog: Medica
                     SelectChip(chip, false, { onText((text.trim() + " " + chip).trim()) })
                 }
             }
-            Spacer(Modifier.height(14.dp))
+
+            Spacer(Modifier.height(DS.space.section))
             // Instant Scan — point the camera at the label instead of typing.
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.weight(1f).height(1.dp).background(DS.colors.line))
-                Text(
-                    stringResource(R.string.scan_or_skip_typing), color = DS.colors.ink3,
-                    fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp,
-                )
-                Box(Modifier.weight(1f).height(1.dp).background(DS.colors.line))
+            Row(
+                Modifier.appearFluidly(3),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(Modifier.weight(1f).height(1.dp).background(c.line))
+                Text(stringResource(R.string.scan_or_skip_typing), color = c.ink3, style = DS.type.kickerSmall)
+                Box(Modifier.weight(1f).height(1.dp).background(c.line))
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(DS.space.kicker))
             InstantScanCard(
                 title = stringResource(R.string.scan_instant_title),
                 subtitle = scanCaption,
+                modifier = Modifier.appearFluidly(4),
                 onClick = onScan,
             )
-            Spacer(Modifier.height(16.dp)); SectionLabel(stringResource(R.string.describe_examples))
-            Spacer(Modifier.height(8.dp))
-            listOf(
-                R.string.describe_example_1, R.string.describe_example_2,
-                R.string.describe_example_3, R.string.describe_example_4,
-            ).map { stringResource(it) }.forEach { example ->
-                // Quote-card examples, like iOS "Examples you can type".
-                GlassCard(
-                    Modifier.fillMaxWidth().padding(bottom = 8.dp), radius = 16.dp,
-                    onClick = { onText(example) }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.FormatQuote, null, tint = DS.colors.ink3, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text(example, color = DS.colors.ink2, fontSize = 13.sp)
+
+            Spacer(Modifier.height(DS.space.section))
+            FormSection(stringResource(R.string.describe_examples), Modifier.appearFluidly(5)) {
+                SurfaceCard(Modifier.fillMaxWidth()) {
+                    listOf(
+                        R.string.describe_example_1, R.string.describe_example_2,
+                        R.string.describe_example_3, R.string.describe_example_4,
+                    ).map { stringResource(it) }.forEachIndexed { index, example ->
+                        if (index > 0) RowDivider()
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onText(example) }
+                                .padding(horizontal = DS.space.rowPaddingH, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Default.FormatQuote, null, tint = c.ink4, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text(example, color = c.ink2, style = DS.type.bodySmall)
+                        }
                     }
                 }
             }
+
             AnimatedVisibility(
                 parsed != null,
                 enter = expandVertically(spring(dampingRatio = 0.85f, stiffness = 380f)) + fadeIn(tween(220)),
@@ -525,16 +772,20 @@ private fun DescribeStep(text: String, onText: (String) -> Unit, catalog: Medica
             ) {
                 parsed?.let {
                     Column {
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(DS.space.section))
                         GradientCard(Modifier.fillMaxWidth(), onClick = { onParsed(it) }) {
                             Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                                IconTile(Icons.Default.AutoAwesome, DS.colors.mint, 46.dp); Spacer(Modifier.width(13.dp))
-                                Column(Modifier.weight(1f)) {
+                                IconTile(Icons.Default.AutoAwesome, c.mint, 44.dp)
+                                Spacer(Modifier.width(13.dp))
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     SectionLabel(stringResource(R.string.describe_understood))
-                                    Text(listOfNotNull(it.name, it.strength?.let { s -> context.getString(R.string.amount_with_unit, s.first, s.second) }).joinToString(" · "), color = DS.colors.ink, fontWeight = FontWeight.Bold)
-                                    Text(it.doses.joinToString { d -> d.time.label(context) }, color = DS.colors.ink3, fontSize = 12.sp)
+                                    Text(
+                                        listOfNotNull(it.name, it.strength?.let { s -> context.getString(R.string.amount_with_unit, s.first, s.second) }).joinToString(" · "),
+                                        color = c.ink, style = DS.type.rowTitle,
+                                    )
+                                    Text(it.doses.joinToString { d -> d.time.label(context) }, color = c.ink2, style = DS.type.captionSmall)
                                 }
-                                Icon(Icons.Default.ChevronRight, null, tint = DS.colors.mint)
+                                Chevron(c.mint)
                             }
                         }
                     }
@@ -543,6 +794,8 @@ private fun DescribeStep(text: String, onText: (String) -> Unit, catalog: Medica
         }
     }
 }
+
+// ─────────────────────────── Step 2 · basics ───────────────────────────
 
 @Composable
 private fun BasicsStep(
@@ -554,123 +807,195 @@ private fun BasicsStep(
     prescriptions: List<Prescription>, associationId: String?, onAssociation: (String?) -> Unit,
 ) {
     val context = LocalContext.current
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 22.dp, vertical = 22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { SectionLabel(stringResource(R.string.basics_label)); Spacer(Modifier.height(8.dp)); Text(stringResource(R.string.basics_headline), style = MaterialTheme.typography.headlineLarge, color = DS.colors.ink) }
-        if (prefilled) item {
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                    .background(Brush.linearGradient(listOf(DS.colors.gradStart.copy(alpha = .10f), DS.colors.cyan.copy(alpha = .10f))))
-                    .border(1.dp, DS.colors.mint.copy(alpha = .25f), RoundedCornerShape(14.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(Icons.Default.AutoAwesome, null, tint = DS.colors.mint, modifier = Modifier.size(13.dp))
-                Text(
-                    stringResource(R.string.scan_prefilled_banner), color = DS.colors.mint,
-                    fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
-                )
-            }
-        }
+    val c = DS.colors
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = DS.space.gutter, end = DS.space.gutter,
+            top = DS.space.screenTop, bottom = DS.space.dockClearance,
+        ),
+    ) {
         item {
-            AIFilledField(prefilled && name.isNotBlank(), stringResource(R.string.scan_ai_filled)) {
-                MediTickTextField(name, onName, placeholder = stringResource(R.string.basics_field_name), modifier = Modifier.fillMaxWidth(), singleLine = true)
-            }
-        }
-        item {
-            var menu by remember { mutableStateOf(false) }
-            Box {
-                OutlinedButton({ menu = true }, Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.Description, null); Spacer(Modifier.width(8.dp)); Text(prescriptions.firstOrNull { it.id == associationId }?.name ?: stringResource(R.string.basics_no_prescription), modifier = Modifier.weight(1f)); Icon(Icons.Default.ExpandMore, null)
+            StepHeader(
+                stringResource(R.string.basics_label), stringResource(R.string.basics_headline),
+                modifier = Modifier.appearFluidly(0),
+            )
+
+            Spacer(Modifier.height(DS.space.section))
+            if (prefilled) {
+                Row(
+                    Modifier.fillMaxWidth().appearFluidly(1).clip(DS.radius.field)
+                        .background(c.mint.copy(alpha = .08f))
+                        .border(1.dp, c.mint.copy(alpha = .25f), DS.radius.field)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Default.AutoAwesome, null, tint = c.mint, modifier = Modifier.size(13.dp))
+                    Text(stringResource(R.string.scan_prefilled_banner), color = c.mint2, style = DS.type.captionSmall)
                 }
-                DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text(stringResource(R.string.basics_no_prescription)) }, { onAssociation(null); menu = false })
-                    prescriptions.filter { it.effectiveStatus() == TreatmentStatus.active }.forEach { rx -> DropdownMenuItem({ Text(rx.name) }, { onAssociation(rx.id); menu = false }) }
-                }
+                Spacer(Modifier.height(DS.space.card))
             }
-        }
-        if (suggestions.isNotEmpty() && name.length >= 2) item {
-            GlassCard(Modifier.fillMaxWidth(), radius = 18.dp, contentPadding = PaddingValues(vertical = 2.dp)) {
-                suggestions.take(4).forEachIndexed { index, entry ->
-                    if (index > 0) RowDivider()
-                    Row(Modifier.fillMaxWidth().clickable { onSuggestion(entry) }.padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(formIcon(entry.form), null, tint = DS.colors.mint); Spacer(Modifier.width(10.dp))
-                        Column { Text(entry.name, color = DS.colors.ink, fontWeight = FontWeight.Bold); Text(entry.strengths.take(3).joinToString(), color = DS.colors.ink3, fontSize = 11.sp) }
+
+            FormSection(stringResource(R.string.progress_generic_medication), Modifier.appearFluidly(2)) {
+                SurfaceCard(Modifier.fillMaxWidth()) {
+                    AIFilledField(prefilled && name.isNotBlank(), stringResource(R.string.scan_ai_filled)) {
+                        MediTickTextField(name, onName, singleLine = true, placeholder = stringResource(R.string.basics_field_name))
                     }
-                }
-            }
-        }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                AIFilledField(prefilled && strength.isNotBlank(), stringResource(R.string.scan_ai_filled_short), Modifier.weight(1f)) {
-                    MediTickTextField(strength, { onStrength(it.filter { ch -> ch.isDigit() || ch == '.' }) }, placeholder = stringResource(R.string.basics_field_strength), modifier = Modifier.fillMaxWidth(), singleLine = true)
-                }
-                var menu by remember { mutableStateOf(false) }
-                Box {
-                    OutlinedButton({ menu = true }, Modifier.height(56.dp)) { Text(unit); Icon(Icons.Default.ExpandMore, null) }
-                    DropdownMenu(menu, { menu = false }) {
-                        (StrengthUnit.all + unit).distinctBy { it.lowercase() }.forEach {
-                            DropdownMenuItem({ Text(it) }, { onUnit(it); menu = false })
+                    if (suggestions.isNotEmpty() && name.length >= 2) {
+                        val hits = suggestions.take(4)
+                        NestedPanel(
+                            stringResource(R.string.scan_matches_title),
+                            pluralStringResource(R.plurals.care_medication_count, hits.size, hits.size),
+                        ) {
+                            hits.forEachIndexed { index, entry ->
+                                SuggestionRow(
+                                    formIcon(entry.form), formTint(entry.form), entry.name,
+                                    entry.strengths.take(3).joinToString(" · "), entry.form.title(context), index,
+                                ) { onSuggestion(entry) }
+                            }
+                        }
+                    }
+                    RowDivider()
+                    AIFilledField(prefilled && strength.isNotBlank(), stringResource(R.string.scan_ai_filled_short)) {
+                        MediTickTextField(
+                            strength, { onStrength(filterDecimal(it)) },
+                            singleLine = true, label = stringResource(R.string.basics_field_strength),
+                        )
+                    }
+                    // The units wrap under the field rather than sitting beside
+                    // it: six of them plus whatever unit an imported medication
+                    // carries does not fit a single line in every language.
+                    FlowRow(
+                        Modifier.padding(start = 18.dp, end = 18.dp, bottom = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        (StrengthUnit.all + unit).distinctBy { it.lowercase() }.forEach { option ->
+                            SelectChip(option, unit.equals(option, ignoreCase = true), { onUnit(option) })
                         }
                     }
                 }
             }
-        }
-        item { SectionLabel(stringResource(R.string.basics_section_form)); Spacer(Modifier.height(8.dp)); FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            MedicationForm.pickerOrder.forEach { candidate ->
-                Box {
-                    MedicationFormChip(candidate, form == candidate) { onForm(candidate) }
-                    // The form the scan chose wears the sparkle, like the design.
-                    if (prefilled && form == candidate) Box(
-                        Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-7).dp)
-                            .size(16.dp).clip(CircleShape).background(DS.colors.gradient),
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Default.AutoAwesome, null, tint = DS.colors.onMint, modifier = Modifier.size(9.dp)) }
+
+            Spacer(Modifier.height(DS.space.section))
+            FormSection(stringResource(R.string.basics_section_form), Modifier.appearFluidly(3)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    MedicationForm.pickerOrder.forEach { candidate ->
+                        Box {
+                            SelectChip(candidate.title(context), form == candidate, { onForm(candidate) }, dot = formTint(candidate))
+                            // The form the scan chose wears the sparkle, like the design.
+                            if (prefilled && form == candidate) Box(
+                                Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-7).dp)
+                                    .size(16.dp).clip(CircleShape).background(c.mint),
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(Icons.Default.AutoAwesome, null, tint = c.onMint, modifier = Modifier.size(9.dp)) }
+                        }
+                    }
                 }
             }
-        } }
-        item {
-            AIFilledField(prefilled && instructions.isNotBlank(), stringResource(R.string.scan_ai_filled)) {
-                MediTickTextField(instructions, onInstructions, placeholder = stringResource(R.string.basics_field_instructions), modifier = Modifier.fillMaxWidth(), minLines = 2)
-            }
-        }
-        item { GlassCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(15.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconTile(Icons.Default.Inventory2, DS.colors.amber); Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) { Text(stringResource(R.string.basics_track_supply), color = DS.colors.ink, fontWeight = FontWeight.Bold); Text(stringResource(R.string.basics_track_supply_sub), color = DS.colors.ink3, fontSize = 12.sp) }
-                Switch(track, onTrack)
-            }
-            if (track) { Spacer(Modifier.height(12.dp)); Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                MediTickTextField(stock, { onStock(it.filter(Char::isDigit)) }, placeholder = stringResource(R.string.basics_field_stock), modifier = Modifier.weight(1f), singleLine = true)
-                MediTickTextField(alert, { onAlert(it.filter(Char::isDigit)) }, placeholder = stringResource(R.string.basics_field_alert), modifier = Modifier.weight(1f), singleLine = true)
-            } }
-        } }
-    }
-}
 
-/** A form choice that can be recognized by shape as well as translated text. */
-@Composable
-private fun MedicationFormChip(form: MedicationForm, selected: Boolean, onClick: () -> Unit) {
-    val c = DS.colors
-    val interaction = remember { MutableInteractionSource() }
-    val haptics = rememberHaptics()
-    val fill by animateColorAsState(if (selected) c.mint.copy(.15f) else c.glass2, label = "formChipFill")
-    val edge by animateColorAsState(if (selected) c.mint.copy(.5f) else c.line, label = "formChipEdge")
-    val content by animateColorAsState(if (selected) c.mint else c.ink2, label = "formChipContent")
-    Surface(
-        onClick = { haptics.tick(); onClick() }, interactionSource = interaction,
-        modifier = Modifier.widthIn(min = 92.dp).pressScale(interaction, .94f),
-        shape = RoundedCornerShape(16.dp), color = fill, border = BorderStroke(1.dp, edge),
-    ) {
-        Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            Icon(formIcon(form), null, tint = content, modifier = Modifier.size(17.dp))
-            Text(
-                form.title(LocalContext.current), color = content, fontWeight = FontWeight.Bold,
-                fontSize = 12.sp, maxLines = 2, lineHeight = 15.sp,
-            )
+            Spacer(Modifier.height(DS.space.section))
+            FormSection(stringResource(R.string.care_filter_prescriptions), Modifier.appearFluidly(4)) {
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    SurfaceCard(Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { menu = true }
+                                .padding(horizontal = DS.space.rowPaddingH, vertical = DS.space.rowPaddingV),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconTile(Icons.Default.Description, c.cyan, 34.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                prescriptions.firstOrNull { it.id == associationId }?.name
+                                    ?: stringResource(R.string.basics_no_prescription),
+                                color = c.ink, style = DS.type.rowTitleSmall, modifier = Modifier.weight(1f),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(Icons.Default.ExpandMore, null, tint = c.ink3, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    DropdownMenu(menu, { menu = false }) {
+                        DropdownMenuItem({ Text(stringResource(R.string.basics_no_prescription)) }, { onAssociation(null); menu = false })
+                        prescriptions.filter { it.effectiveStatus() == TreatmentStatus.active }.forEach { rx ->
+                            DropdownMenuItem({ Text(rx.name) }, { onAssociation(rx.id); menu = false })
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(DS.space.section))
+            FormSection(stringResource(R.string.detail_supply), Modifier.appearFluidly(5)) {
+                SurfaceCard(Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onTrack(!track) }
+                            .padding(horizontal = DS.space.rowPaddingH, vertical = DS.space.rowPaddingV),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconTile(Icons.Default.Inventory2, c.amber, 34.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(stringResource(R.string.basics_track_supply), color = c.ink, style = DS.type.rowTitleSmall)
+                            Text(stringResource(R.string.basics_track_supply_sub), color = c.ink2, style = DS.type.captionSmall)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        MTToggle(track, onTrack)
+                    }
+                    if (track) {
+                        RowDivider()
+                        val stockValue = stock.decimalOrNull() ?: 0.0
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = DS.space.rowPaddingH, vertical = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(stringResource(R.string.basics_field_stock).uppercase(), color = c.ink2, style = DS.type.kickerSmall)
+                                Text(
+                                    form.unitName(context, stockValue).uppercase(),
+                                    color = c.ink2, style = DS.type.kickerSmall,
+                                )
+                            }
+                            // A box of tablets is counted in handfuls, so the
+                            // step is 5 — the same jump the prototype takes.
+                            StepperField(
+                                stock, { onStock(filterDecimal(it)) },
+                                { onStock(prettyNumber(stockValue.stepped(-5.0, 0.0, 500.0))) },
+                                { onStock(prettyNumber(stockValue.stepped(5.0, 0.0, 500.0))) },
+                            )
+                        }
+                        RowDivider()
+                        val alertValue = alert.decimalOrNull() ?: 0.0
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = DS.space.rowPaddingH, vertical = DS.space.rowPaddingV),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconTile(Icons.Default.NotificationsActive, c.amber, 34.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                stringResource(R.string.basics_field_alert), color = c.ink,
+                                style = DS.type.rowTitleSmall, modifier = Modifier.weight(1f),
+                            )
+                            StepperField(
+                                alert, { onAlert(filterDecimal(it)) },
+                                { onAlert(prettyNumber(alertValue.stepped(-1.0, 0.0, 99.0))) },
+                                { onAlert(prettyNumber(alertValue.stepped(1.0, 0.0, 99.0))) },
+                                compact = true,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(DS.space.section))
+            FormSection(stringResource(R.string.rx_notes), Modifier.appearFluidly(6)) {
+                SurfaceCard(Modifier.fillMaxWidth()) {
+                    AIFilledField(prefilled && instructions.isNotBlank(), stringResource(R.string.scan_ai_filled)) {
+                        MediTickTextField(
+                            instructions, onInstructions, minLines = 2, textStyle = DS.type.body,
+                            placeholder = stringResource(R.string.basics_field_instructions),
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -688,11 +1013,15 @@ private fun AIFilledField(show: Boolean, badge: String, modifier: Modifier = Mod
         if (settled) Color.Transparent else DS.colors.mint.copy(alpha = .45f),
         tween(1200), label = "aiFieldHighlight",
     )
-    Box(modifier.border(1.5.dp, highlight, RoundedCornerShape(18.dp))) {
+    // The tag sits inside the field, not riding its top edge: the fields now
+    // live in a clipped card, which would cut an overhanging badge in half.
+    Box(modifier.border(1.5.dp, highlight, DS.radius.field)) {
         content()
-        AIFilledBadge(badge, Modifier.align(Alignment.TopEnd).offset(x = (-14).dp, y = (-8).dp))
+        AIFilledBadge(badge, Modifier.align(Alignment.TopEnd).offset(x = (-14).dp, y = 11.dp))
     }
 }
+
+// ─────────────────────────── Step 3 · rhythm ───────────────────────────
 
 @Composable
 private fun RhythmStep(
@@ -705,87 +1034,204 @@ private fun RhythmStep(
     repository: AppRepository,
 ) {
     val context = LocalContext.current
+    val c = DS.colors
     var editing by remember { mutableStateOf<FormDose?>(null) }
     var showAddDose by remember { mutableStateOf(false) }
     var showMealTimes by remember { mutableStateOf(false) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 22.dp, vertical = 22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { SectionLabel(stringResource(R.string.rhythm_label)); Spacer(Modifier.height(8.dp)); Text(stringResource(R.string.rhythm_headline), style = MaterialTheme.typography.headlineLarge, color = DS.colors.ink) }
-        item { FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            RhythmMode.entries.forEach { SelectChip(stringResource(it.title), mode == it, { onMode(it) }) }
-        } }
-        if (mode == RhythmMode.SPECIFIC) item {
-            SectionLabel(stringResource(R.string.rhythm_section_days)); Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                sundayFirstInitials().forEachIndexed { index, title ->
-                    SelectChip(title, index + 1 in weekdays, { onWeekdays(if (index + 1 in weekdays) weekdays - (index + 1) else weekdays + (index + 1)) })
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = DS.space.gutter, end = DS.space.gutter,
+            top = DS.space.screenTop, bottom = DS.space.dockClearance,
+        ),
+    ) {
+        item {
+            StepHeader(
+                stringResource(R.string.rhythm_label), stringResource(R.string.rhythm_headline),
+                modifier = Modifier.appearFluidly(0),
+            )
+
+            Spacer(Modifier.height(DS.space.section))
+            FormSection(stringResource(R.string.detail_schedule), Modifier.appearFluidly(1)) {
+                SurfaceCard(Modifier.fillMaxWidth()) {
+                    RhythmMode.entries.forEachIndexed { index, candidate ->
+                        if (index > 0) RowDivider()
+                        RadioRow(
+                            stringResource(candidate.title), stringResource(candidate.subtitle),
+                            mode == candidate, { onMode(candidate) },
+                        )
+                    }
                 }
             }
-        }
-        if (mode == RhythmMode.CYCLIC) item { NumberPair(stringResource(R.string.rhythm_days_on), cycleOn, onCycleOn, stringResource(R.string.rhythm_days_off), cycleOff, onCycleOff) }
-        if (mode == RhythmMode.INTERVAL) item { MediTickTextField(dayInterval.toString(), { onDayInterval(it.toIntOrNull()?.coerceIn(2, 365) ?: 2) }, placeholder = stringResource(R.string.rhythm_repeat_every), modifier = Modifier.fillMaxWidth(), singleLine = true) }
-        if (mode != RhythmMode.AS_NEEDED) {
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SectionLabel(stringResource(R.string.rhythm_section_doses))
-                    Spacer(Modifier.width(8.dp))
-                    Text(pluralStringResource(R.plurals.schedule_times_per_day, doses.size, doses.size), color = DS.colors.ink3, fontSize = 12.sp)
-                    Spacer(Modifier.weight(1f))
-                    TextButton({ showAddDose = true }) { Icon(Icons.Default.Add, null); Text(stringResource(R.string.rhythm_add_dose)) }
-                }
-                doses.forEach { dose ->
-                    Spacer(Modifier.height(8.dp))
-                    GlassCard(Modifier.fillMaxWidth(), radius = 18.dp, onClick = { editing = dose }, contentPadding = PaddingValues(14.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconTile(Icons.Default.Schedule, DS.colors.mint); Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(dose.firingTime(mealTimes).label(context), color = DS.colors.ink, fontWeight = FontWeight.Bold)
-                                Text(stringResource(R.string.rhythm_dose_summary, prettyNumber(dose.amount), dose.relationLabel(context)), color = DS.colors.ink3, fontSize = 12.sp)
+
+            if (mode == RhythmMode.SPECIFIC) {
+                Spacer(Modifier.height(DS.space.card))
+                SurfaceCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(stringResource(R.string.rhythm_section_days).uppercase(), color = c.ink2, style = DS.type.kickerSmall)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            sundayFirstInitials().forEachIndexed { index, title ->
+                                DayToggle(title, index + 1 in weekdays, Modifier.weight(1f)) {
+                                    onWeekdays(if (index + 1 in weekdays) weekdays - (index + 1) else weekdays + (index + 1))
+                                }
                             }
-                            Icon(Icons.Default.ChevronRight, null, tint = DS.colors.ink3)
                         }
                     }
                 }
             }
-            // Only relevant once something is actually tied to a meal.
-            if (doses.any { it.relation != FormMealRelation.FIXED }) item {
-                GlassCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(15.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+
+            if (mode == RhythmMode.INTERVAL) {
+                Spacer(Modifier.height(DS.space.card))
+                SurfaceCard(Modifier.fillMaxWidth()) {
+                    // "Repeat every N days" is a placeholder, not a label — it
+                    // would put a literal N on screen beside the real number.
+                    StepperRow(stringResource(R.string.rhythm_section_days), dayInterval, 2..365, onDayInterval)
+                }
+            }
+
+            if (mode == RhythmMode.CYCLIC) {
+                Spacer(Modifier.height(DS.space.card))
+                SurfaceCard(Modifier.fillMaxWidth()) {
+                    StepperRow(stringResource(R.string.rhythm_days_on), cycleOn, 1..90, onCycleOn)
+                    RowDivider()
+                    StepperRow(stringResource(R.string.rhythm_days_off), cycleOff, 1..90, onCycleOff)
+                }
+            }
+
+            if (mode != RhythmMode.AS_NEEDED) {
+                Spacer(Modifier.height(DS.space.section))
+                FormSection(
+                    stringResource(R.string.rhythm_section_doses), Modifier.appearFluidly(2),
+                    trailing = pluralStringResource(R.plurals.schedule_times_per_day, doses.size, doses.size),
+                ) {
+                    SurfaceCard(Modifier.fillMaxWidth()) {
+                        doses.forEachIndexed { index, dose ->
+                            if (index > 0) RowDivider()
+                            DoseRow(
+                                dose, mealTimes, canRemove = doses.size > 1,
+                                onOpen = { editing = dose },
+                                onAmount = { next ->
+                                    onDoses(doses.map { if (it.id == dose.id) it.copy(amount = next) else it })
+                                },
+                                onRemove = { onDoses(doses.filterNot { it.id == dose.id }) },
+                            )
+                        }
+                        RowDivider()
+                        Row(
+                            Modifier.fillMaxWidth().clickable { showAddDose = true }.padding(14.dp),
+                            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Default.Add, null, tint = c.mint2, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.rhythm_add_dose), color = c.mint2, style = DS.type.rowTitleSmall)
+                        }
+                    }
+                }
+
+                // Only relevant once something is actually tied to a meal.
+                if (doses.any { it.relation != FormMealRelation.FIXED }) {
+                    Spacer(Modifier.height(DS.space.section))
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                         SectionLabel(stringResource(R.string.rhythm_meal_linked))
                         Spacer(Modifier.weight(1f))
-                        TextButton({ showMealTimes = true }) { Text(stringResource(R.string.action_edit)) }
+                        Text(
+                            stringResource(R.string.action_edit), color = c.mint2, style = DS.type.labelSmall,
+                            modifier = Modifier.clip(DS.radius.pill).clickable { showMealTimes = true }
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
                     }
-                    Text(stringResource(R.string.rhythm_meal_auto), color = DS.colors.ink3, fontSize = 12.sp)
-                    Spacer(Modifier.height(8.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        MealSlot.entries.forEach { slot ->
-                            StatusPill(stringResource(R.string.rhythm_meal_pill, slot.title(context), mealTimes.time(slot).label(context)), DS.colors.ink2)
+                    Spacer(Modifier.height(DS.space.kicker))
+                    SurfaceCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(stringResource(R.string.rhythm_meal_auto), color = c.ink2, style = DS.type.captionSmall)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                MealSlot.entries.forEach { slot ->
+                                    StatusPill(
+                                        stringResource(R.string.rhythm_meal_pill, slot.title(context), mealTimes.time(slot).label(context)),
+                                        mealSlotTint(slot),
+                                    )
+                                }
+                            }
+                            Text(stringResource(R.string.rhythm_meal_synced), color = c.mint2, style = DS.type.captionSmall)
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text(stringResource(R.string.rhythm_meal_synced), color = DS.colors.mint, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
-        }
-        if (mode == RhythmMode.AS_NEEDED) item {
-            MediTickTextField(amount, { onAmount(it.filter { ch -> ch.isDigit() || ch == '.' }) }, placeholder = stringResource(R.string.rhythm_amount_per_dose), modifier = Modifier.fillMaxWidth(), singleLine = true)
-        }
-        if (mode != RhythmMode.AS_NEEDED) item {
-            GhostButton(
-                stringResource(R.string.rhythm_start_date, formatMediumDate(startDate)),
-                onClick = {
-                    val cal = Calendar.getInstance().apply { timeInMillis = startDate }
-                    android.app.DatePickerDialog(context, { _, y, m, d -> onStartDate(Calendar.getInstance().apply { clear(); set(y, m, d) }.timeInMillis) }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show()
-                },
-                Modifier.fillMaxWidth(), leading = Icons.Default.CalendarMonth,
-            )
-        }
-        if (mode != RhythmMode.AS_NEEDED) item { GlassCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(15.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text(stringResource(R.string.rhythm_ongoing), color = DS.colors.ink, fontWeight = FontWeight.Bold); Text(if (ongoing) stringResource(R.string.rhythm_no_end_date) else pluralStringResource(R.plurals.rhythm_course_days, duration, duration), color = DS.colors.ink3, fontSize = 12.sp) }
-                Switch(ongoing, onOngoing)
+
+            if (mode == RhythmMode.AS_NEEDED) {
+                Spacer(Modifier.height(DS.space.section))
+                FormSection(stringResource(R.string.dose_section_amount), Modifier.appearFluidly(2)) {
+                    SurfaceCard(Modifier.fillMaxWidth()) {
+                        MediTickTextField(
+                            amount, { onAmount(filterDecimal(it)) },
+                            singleLine = true, label = stringResource(R.string.rhythm_amount_per_dose),
+                        )
+                    }
+                }
             }
-            if (!ongoing) { Spacer(Modifier.height(10.dp)); Slider(duration.toFloat(), { onDuration(it.toInt()) }, valueRange = 1f..90f, steps = 88) }
-        } }
+
+            if (mode != RhythmMode.AS_NEEDED) {
+                // No "Duration" string of its own exists, so the ongoing row
+                // carries the label the prototype puts in a kicker.
+                Spacer(Modifier.height(DS.space.section))
+                SurfaceCard(Modifier.fillMaxWidth().appearFluidly(3)) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            val cal = Calendar.getInstance().apply { timeInMillis = startDate }
+                            android.app.DatePickerDialog(
+                                context,
+                                { _, y, m, d -> onStartDate(Calendar.getInstance().apply { clear(); set(y, m, d) }.timeInMillis) },
+                                cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH),
+                            ).show()
+                        }.padding(horizontal = DS.space.rowPaddingH, vertical = DS.space.rowPaddingV),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconTile(Icons.Default.CalendarMonth, c.cyan, 34.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            stringResource(R.string.rhythm_start_date, formatMediumDate(startDate)),
+                            color = c.ink, style = DS.type.rowTitleSmall, modifier = Modifier.weight(1f),
+                        )
+                        Chevron()
+                    }
+                    RowDivider()
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onOngoing(!ongoing) }
+                            .padding(horizontal = DS.space.rowPaddingH, vertical = DS.space.rowPaddingV),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(stringResource(R.string.rhythm_ongoing), color = c.ink, style = DS.type.rowTitleSmall)
+                            Text(
+                                if (ongoing) stringResource(R.string.rhythm_no_end_date)
+                                else pluralStringResource(R.plurals.rhythm_course_days, duration, duration),
+                                color = c.ink2, style = DS.type.captionSmall,
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        MTToggle(ongoing, onOngoing)
+                    }
+                    if (!ongoing) {
+                        RowDivider()
+                        // A slider could neither reach nor preserve the 365 the
+                        // parser and an import can both produce, and dragging
+                        // it rewrote a longer stored course down to its ceiling.
+                        StepperRow(stringResource(R.string.rhythm_section_days), duration, 1..365, onDuration)
+                    }
+                }
+            }
+
+            // The promise the whole flow rests on, kept in sight at the point
+            // the user hands over their prescriptions.
+            Spacer(Modifier.height(18.dp))
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(Icons.Default.Shield, null, tint = c.ink3, modifier = Modifier.size(15.dp))
+                Text(stringResource(R.string.onboarding_feature_private), color = c.ink2, style = DS.type.captionSmall)
+            }
+        }
     }
 
     if (showAddDose) {
@@ -812,41 +1258,217 @@ private fun RhythmStep(
     if (showMealTimes) MealTimesDialog(repository, onDismiss = { showMealTimes = false })
 }
 
+/** A weekday cell: ink-filled when the day is on, hairline when it is off. */
+@Composable
+private fun DayToggle(label: String, on: Boolean, modifier: Modifier = Modifier, onToggle: () -> Unit) {
+    val c = DS.colors
+    val haptics = rememberHaptics()
+    val interaction = remember { MutableInteractionSource() }
+    val fill by animateColorAsState(if (on) c.ink else c.bg3, DS.motion.quick(), label = "dayFill")
+    val edge by animateColorAsState(if (on) c.ink else c.line2, DS.motion.quick(), label = "dayEdge")
+    val label2 by animateColorAsState(if (on) c.inkFg else c.ink2, DS.motion.quick(), label = "dayLabel")
+    Box(
+        modifier.height(40.dp).pressScale(interaction, PRESS_ICON)
+            .clip(DS.radius.dayCell).background(fill).border(1.dp, edge, DS.radius.dayCell)
+            .clickable(interaction, ripple()) { haptics.tick(); onToggle() },
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = label2, style = DS.type.labelSmall) }
+}
+
+/** Label on the left, a full-size stepper with a typeable figure on the right. */
+@Composable
+private fun StepperRow(label: String, value: Int, range: IntRange, onValue: (Int) -> Unit) {
+    // The field keeps its own text because an Int cannot hold the empty string
+    // the user passes through on the way from 2 to 28; it re-syncs on commit
+    // and again when focus leaves, so a half-typed entry never outlives it.
+    var text by remember(value) { mutableStateOf(value.toString()) }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = DS.space.rowPaddingH, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = DS.colors.ink, style = DS.type.rowTitleSmall, modifier = Modifier.weight(1f))
+        StepperField(
+            text,
+            { raw ->
+                text = raw.filter(Char::isDigit).take(3)
+                text.toIntOrNull()?.takeIf { it in range }?.let(onValue)
+            },
+            { onValue(value.stepped(-1, range)) },
+            { onValue(value.stepped(1, range)) },
+            onFocusLost = { text = value.toString() },
+        )
+    }
+}
+
+/**
+ * `MTStepper` with its figure typeable. Stepping alone cannot reach a value
+ * that is not congruent to the step — an imported stock of 28 could only become
+ * 23 or 33, and a 28-day interval would be 26 taps — so here the number stays a
+ * field, flanked by − / + the way the design draws it.
+ */
+@Composable
+private fun StepperField(
+    value: String, onValue: (String) -> Unit, onDecrement: () -> Unit, onIncrement: () -> Unit,
+    modifier: Modifier = Modifier, compact: Boolean = false, onFocusLost: () -> Unit = {},
+) {
+    val c = DS.colors
+    val haptics = rememberHaptics()
+    Row(
+        modifier.then(if (compact) Modifier.border(1.dp, c.line, DS.radius.pill).padding(5.dp) else Modifier),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 9.dp else 12.dp),
+    ) {
+        StepperGlyph(Icons.Default.Remove, compact, stringResource(R.string.dose_decrease)) {
+            haptics.tick(); onDecrement()
+        }
+        BasicTextField(
+            value, onValue,
+            modifier = Modifier.width(if (compact) 44.dp else 72.dp)
+                .onFocusChanged { if (!it.isFocused) onFocusLost() },
+            textStyle = (if (compact) DS.type.labelSmall else DS.type.figureSmall)
+                .copy(color = c.ink, textAlign = TextAlign.Center),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            cursorBrush = SolidColor(c.mint),
+        )
+        StepperGlyph(Icons.Default.Add, compact, stringResource(R.string.dose_increase)) {
+            haptics.tick(); onIncrement()
+        }
+    }
+}
+
+/**
+ * The ± disc, matching `MTStepper`'s — including the 48dp target overflowing
+ * the 26dp compact disc, so the finger area grows without the hairline pill
+ * drawn around it growing too.
+ */
+@Composable
+private fun StepperGlyph(icon: ImageVector, compact: Boolean, description: String, onClick: () -> Unit) {
+    val c = DS.colors
+    val interaction = remember { MutableInteractionSource() }
+    val diameter = if (compact) 26.dp else 34.dp
+    Box(Modifier.size(diameter), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.requiredSize(48.dp).clickable(interaction, null) { onClick() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier.size(diameter).pressScale(interaction, PRESS_ICON).clip(CircleShape)
+                    .background(if (compact) c.divider2 else c.bg3)
+                    .then(if (compact) Modifier else Modifier.border(1.dp, c.line3, CircleShape))
+                    .indication(interaction, ripple()),
+                contentAlignment = Alignment.Center,
+            ) { Icon(icon, description, tint = c.ink, modifier = Modifier.size(if (compact) 11.dp else 14.dp)) }
+        }
+    }
+}
+
+/**
+ * The same rule `MTStepper` polices for its own bounds, for the sites whose
+ * figure is a field: stepping past a bound is a no-op rather than a snap, so an
+ * unbounded refill that left stock at 1090 survives a stray tap on "+".
+ */
+private fun Int.stepped(delta: Int, range: IntRange): Int = when {
+    delta > 0 -> if (this >= range.last) this else (this + delta).coerceAtMost(range.last)
+    delta < 0 -> if (this <= range.first) this else (this + delta).coerceAtLeast(range.first)
+    else -> this
+}
+
+private fun Double.stepped(delta: Double, min: Double, max: Double): Double = when {
+    delta > 0 -> if (this >= max) this else (this + delta).coerceAtMost(max)
+    delta < 0 -> if (this <= min) this else (this + delta).coerceAtLeast(min)
+    else -> this
+}
+
+/**
+ * `prettyNumber` formats with the locale's decimal separator and the keyboard
+ * offers it too, so a comma-locale value arrives as "1,5". Accept it and
+ * normalise before parsing, as iOS does — filtering it out read one and a half
+ * as fifteen.
+ */
+private val decimalSeparator: Char get() = DecimalFormatSymbols.getInstance().decimalSeparator
+
+private fun filterDecimal(raw: String): String =
+    raw.filter { it.isDigit() || it == '.' || it == decimalSeparator }
+
+private fun String.decimalOrNull(): Double? = replace(decimalSeparator, '.').toDoubleOrNull()
+
+/** One dose time: slot tile, the time, the amount, and a way to drop it. */
+@Composable
+private fun DoseRow(
+    dose: FormDose, mealTimes: MealTimes, canRemove: Boolean,
+    onOpen: () -> Unit, onAmount: (Double) -> Unit, onRemove: () -> Unit,
+) {
+    val c = DS.colors
+    val context = LocalContext.current
+    val firing = dose.firingTime(mealTimes)
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onOpen)
+            .padding(start = DS.space.rowPaddingH, end = 12.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconTile(slotIconFor(firing.hour), slotTint(firing.hour), 34.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(firing.label(context), color = c.ink, style = DS.type.rowTitle)
+            Text(dose.relationLabel(context), color = c.ink2, style = DS.type.captionSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(8.dp))
+        // Half-dose steps: splitting a tablet is routine.
+        MTStepper(dose.amount, onAmount, step = 0.5, range = 0.5..20.0, compact = true)
+        if (canRemove) {
+            val interaction = remember { MutableInteractionSource() }
+            Box(
+                Modifier.size(28.dp).pressScale(interaction, PRESS_ICON).clip(CircleShape)
+                    .clickable(interaction, ripple()) { onRemove() },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Default.Close, stringResource(R.string.dose_remove), tint = c.ink4, modifier = Modifier.size(13.dp)) }
+        }
+    }
+}
+
+/** Meal identity, on the same day-part run as every other tinted thing. */
+@Composable
+private fun mealSlotTint(slot: MealSlot): Color = when (slot) {
+    MealSlot.breakfast -> DS.colors.amber
+    MealSlot.lunch -> DS.colors.mint
+    MealSlot.dinner -> DS.colors.cyan
+    MealSlot.bedtime -> DS.colors.ink2
+}
+
 /** Picks a time for a new dose: a common preset, or any time at all. */
 @Composable
 private fun AddDoseDialog(presets: DoseTimePresets, onDismiss: () -> Unit, onAdd: (FormDose) -> Unit) {
     val context = LocalContext.current
+    val c = DS.colors
     val labels = dayPartLabels()
-    val slotTints = listOf(DS.colors.amber, DS.colors.cyan, DS.colors.violet, DS.colors.mint)
-    val slotIcons = listOf(Icons.Default.WbSunny, Icons.Default.LightMode, Icons.Default.NightsStay, Icons.Default.Bedtime)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss, containerColor = DS.colors.bg3,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), dragHandle = { SheetDragHandle() },
-    ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(bottom = 30.dp)) {
-            Text(stringResource(R.string.rhythm_add_dose), style = MaterialTheme.typography.titleLarge, color = DS.colors.ink)
-            Spacer(Modifier.height(4.dp))
-            Text(stringResource(R.string.dose_add_hint), color = DS.colors.ink3, fontSize = 12.sp)
-            Spacer(Modifier.height(16.dp))
-            GlassCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 3.dp)) {
-                presets.all().forEachIndexed { index, preset ->
-                    if (index > 0) RowDivider()
-                    SettingsRow(slotIcons[index], slotTints[index], labels[index], onClick = { onAdd(FormDose(time = preset)) }) {
-                        Text(preset.label(context), color = DS.colors.ink2, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    }
+    AppSheet(onDismiss, stringResource(R.string.rhythm_add_dose)) {
+        Text(stringResource(R.string.dose_add_hint), color = c.ink2, style = DS.type.captionSmall)
+        Spacer(Modifier.height(16.dp))
+        SurfaceCard(Modifier.fillMaxWidth()) {
+            presets.all().forEachIndexed { index, preset ->
+                if (index > 0) RowDivider()
+                Row(
+                    Modifier.fillMaxWidth().clickable { onAdd(FormDose(time = preset)) }
+                        .padding(horizontal = DS.space.rowPaddingH, vertical = DS.space.rowPaddingV),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconTile(slotIconFor(preset.hour), slotTint(preset.hour), 34.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Text(labels[index], color = c.ink, style = DS.type.rowTitleSmall, modifier = Modifier.weight(1f))
+                    Text(preset.label(context), color = c.ink2, style = DS.type.labelSmall)
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            GhostButton(
-                stringResource(R.string.dose_custom_time),
-                onClick = {
-                    TimePickerDialog(context, { _, h, m -> onAdd(FormDose(time = TimeOfDay(h, m))) },
-                        presets.morning.hour, presets.morning.minute, false).show()
-                },
-                Modifier.fillMaxWidth(), leading = Icons.Default.Schedule,
-            )
         }
+        Spacer(Modifier.height(12.dp))
+        GhostButton(
+            stringResource(R.string.dose_custom_time),
+            onClick = {
+                TimePickerDialog(context, { _, h, m -> onAdd(FormDose(time = TimeOfDay(h, m))) },
+                    presets.morning.hour, presets.morning.minute, false).show()
+            },
+            Modifier.fillMaxWidth(), leading = Icons.Default.Schedule,
+        )
     }
 }
 
@@ -864,45 +1486,46 @@ private fun DoseEditorDialog(
     onSave: (FormDose) -> Unit, onRemove: () -> Unit, canRemove: Boolean,
 ) {
     val context = LocalContext.current
-    val haptics = rememberHaptics()
+    val c = DS.colors
     var working by remember(draft.id) { mutableStateOf(draft) }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss, containerColor = DS.colors.bg3,
+        onDismissRequest = onDismiss, containerColor = c.bg3,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), dragHandle = { SheetDragHandle() },
+        shape = DS.radius.sheet, dragHandle = { SheetDragHandle() },
+        scrimColor = c.scrim,
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(bottom = 30.dp).verticalScroll(rememberScrollState())) {
-            Text(stringResource(R.string.dose_edit_title), style = MaterialTheme.typography.titleLarge, color = DS.colors.ink)
-            Text(working.firingTime(mealTimes).label(context), color = DS.colors.mint, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp)
-            Spacer(Modifier.height(16.dp))
+        Column(Modifier.fillMaxWidth().padding(horizontal = DS.space.gutter).padding(bottom = 30.dp).verticalScroll(rememberScrollState())) {
+            SectionLabel(stringResource(R.string.dose_edit_title))
+            Spacer(Modifier.height(6.dp))
+            Text(working.firingTime(mealTimes).label(context), color = c.ink, style = DS.type.displaySmall)
+            Spacer(Modifier.height(DS.space.section))
 
             SectionLabel(stringResource(R.string.dose_section_amount))
-            Spacer(Modifier.height(6.dp))
-            GlassCard(Modifier.fillMaxWidth(), radius = 18.dp, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.height(DS.space.kicker))
+            SurfaceCard(Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = DS.space.rowPaddingH, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+                ) {
                     // Half-dose steps: splitting a tablet is routine.
-                    IconButton({ haptics.tick(); working = working.copy(amount = (working.amount - 0.5).coerceAtLeast(0.5)) }) {
-                        Icon(Icons.Default.Remove, stringResource(R.string.dose_decrease), tint = DS.colors.ink)
-                    }
-                    Text(prettyNumber(working.amount), color = DS.colors.ink, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp,
-                        textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
-                    IconButton({ haptics.tick(); working = working.copy(amount = (working.amount + 0.5).coerceAtMost(20.0)) }) {
-                        Icon(Icons.Default.Add, stringResource(R.string.dose_increase), tint = DS.colors.ink)
-                    }
+                    MTStepper(
+                        working.amount, { working = working.copy(amount = it) },
+                        step = 0.5, range = 0.5..20.0,
+                    )
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(DS.space.section))
             SectionLabel(stringResource(R.string.dose_section_timing))
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(DS.space.kicker))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 FormMealRelation.entries.forEach { option ->
                     SelectChip(stringResource(option.title), working.relation == option, { working = working.copy(relation = option) })
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(DS.space.card))
             if (working.relation == FormMealRelation.FIXED) {
                 GhostButton(
                     stringResource(R.string.dose_reminder_time, working.time.label(context)),
@@ -915,7 +1538,10 @@ private fun DoseEditorDialog(
             } else {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     MealSlot.entries.forEach { slot ->
-                        SelectChip(slot.title(context), working.mealSlot == slot, { working = working.copy(mealSlot = slot) })
+                        SelectChip(
+                            slot.title(context), working.mealSlot == slot,
+                            { working = working.copy(mealSlot = slot) }, dot = mealSlotTint(slot),
+                        )
                     }
                 }
                 if (working.relation != FormMealRelation.WITH) {
@@ -925,7 +1551,7 @@ private fun DoseEditorDialog(
                             if (working.relation == FormMealRelation.BEFORE) R.plurals.dose_offset_before else R.plurals.dose_offset_after,
                             working.offsetMinutes, working.offsetMinutes,
                         ),
-                        color = DS.colors.ink2, fontSize = 12.sp,
+                        color = c.ink2, style = DS.type.captionSmall,
                     )
                     Slider(
                         working.offsetMinutes.toFloat(),
@@ -939,7 +1565,7 @@ private fun DoseEditorDialog(
                         R.string.dose_meal_note,
                         working.mealSlot.title(context), mealTimes.time(working.mealSlot).label(context),
                     ),
-                    color = DS.colors.ink3, fontSize = 12.sp,
+                    color = c.ink3, style = DS.type.captionSmall,
                 )
             }
 
@@ -950,13 +1576,6 @@ private fun DoseEditorDialog(
                 DangerButton(stringResource(R.string.dose_remove), onRemove, Modifier.fillMaxWidth(), leading = Icons.Default.RemoveCircle)
             }
         }
-    }
-}
-
-@Composable private fun NumberPair(a: String, av: Int, setA: (Int) -> Unit, b: String, bv: Int, setB: (Int) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        MediTickTextField(av.toString(), { setA(it.toIntOrNull()?.coerceIn(1, 90) ?: 1) }, placeholder = a, modifier = Modifier.weight(1f), singleLine = true)
-        MediTickTextField(bv.toString(), { setB(it.toIntOrNull()?.coerceIn(1, 90) ?: 1) }, placeholder = b, modifier = Modifier.weight(1f), singleLine = true)
     }
 }
 

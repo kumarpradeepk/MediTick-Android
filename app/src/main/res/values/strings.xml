@@ -660,6 +660,8 @@
     <string name="settings_notif_permission_sub">Tap to allow reminders</string>
     <string name="settings_notif_status">Notification status</string>
     <string name="settings_notif_status_sub">Open Android notification settings</string>
+    <string name="settings_notif_status_off_sub">Notifications are blocked — no reminder can reach you. Tap to turn them back on.</string>
+    <string name="settings_notif_status_off_badge">Off</string>
     <string name="settings_dose_reminders">Dose reminders</string>
     <string name="settings_dose_reminders_sub">A notification at every dose</string>
     <string name="settings_follow_up">Follow-up reminder</string>
@@ -698,6 +700,18 @@
     <string name="settings_erase_sub">Every medication, plan and log</string>
     <string name="settings_erase_title">Erase everything?</string>
     <string name="settings_erase_body">This permanently deletes all medications, prescriptions and history from this device.</string>
+    <string name="settings_import_confirm_title">Replace everything?</string>
+    <!-- %1$s and %2$s are the counts below: what the import is about to overwrite. -->
+    <string name="settings_import_confirm_body">Importing replaces what is on this device — %1$s and %2$s — with the contents of the backup. This cannot be undone.</string>
+    <string name="settings_import_confirm_action">Replace my data</string>
+    <plurals name="settings_import_confirm_medications">
+        <item quantity="one">%1$d medication</item>
+        <item quantity="other">%1$d medications</item>
+    </plurals>
+    <plurals name="settings_import_confirm_logs">
+        <item quantity="one">%1$d dose log</item>
+        <item quantity="other">%1$d dose logs</item>
+    </plurals>
     <string name="settings_msg_link_failed">Couldn\'t open that link.</string>
     <string name="settings_msg_exported">Backup exported.</string>
     <string name="settings_msg_export_failed">Couldn’t export the backup.</string>

@@ -8,4 +8,8 @@
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
     <color name="meditick_icon_background">#FFFBFDFC</color>
+    <!-- The page ground, mirrored from MediTickColors.bg. The launch window
+         paints before Compose does, so a mismatch here shows as a flash. -->
+    <color name="page_daylight">#FFEFEFF2</color>
+    <color name="page_midnight">#FF08080A</color>
 </resources>

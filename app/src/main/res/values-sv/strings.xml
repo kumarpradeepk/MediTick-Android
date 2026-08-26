@@ -546,6 +546,8 @@
     <string name="settings_notif_permission_sub">Tryck för att tillåta påminnelser</string>
     <string name="settings_notif_status">Notisstatus</string>
     <string name="settings_notif_status_sub">Öppna Androids aviseringsinställningar</string>
+    <string name="settings_notif_status_off_sub">Aviseringar är blockerade — ingen påminnelse når fram till dig. Tryck för att slå på dem igen.</string>
+    <string name="settings_notif_status_off_badge">Av</string>
     <string name="settings_dose_reminders">Dospåminnelser</string>
     <string name="settings_dose_reminders_sub">En notis vid varje dos</string>
     <string name="settings_follow_up">Uppföljande påminnelse</string>
@@ -580,6 +582,17 @@
     <string name="settings_erase_sub">Alla läkemedel, planer och loggar</string>
     <string name="settings_erase_title">Radera allt?</string>
     <string name="settings_erase_body">Det här raderar permanent alla läkemedel, recept och all historik från den här enheten.</string>
+    <string name="settings_import_confirm_title">Ersätta allt?</string>
+    <string name="settings_import_confirm_body">Importen ersätter det som finns på den här enheten — %1$s och %2$s — med innehållet i säkerhetskopian. Det går inte att ångra.</string>
+    <string name="settings_import_confirm_action">Ersätt mina data</string>
+    <plurals name="settings_import_confirm_medications">
+        <item quantity="one">%1$d läkemedel</item>
+        <item quantity="other">%1$d läkemedel</item>
+    </plurals>
+    <plurals name="settings_import_confirm_logs">
+        <item quantity="one">%1$d dosnotering</item>
+        <item quantity="other">%1$d dosnoteringar</item>
+    </plurals>
     <string name="settings_msg_link_failed">Det gick inte att öppna länken.</string>
     <string name="settings_msg_exported">Säkerhetskopia exporterad.</string>
     <string name="settings_msg_export_failed">Det gick inte att exportera säkerhetskopian.</string>

@@ -546,6 +546,8 @@
     <string name="settings_notif_permission_sub">Tryk for at tillade påmindelser</string>
     <string name="settings_notif_status">Notifikationsstatus</string>
     <string name="settings_notif_status_sub">Åbn Androids notifikationsindstillinger</string>
+    <string name="settings_notif_status_off_sub">Notifikationer er blokeret — ingen påmindelse kan nå dig. Tryk for at slå dem til igen.</string>
+    <string name="settings_notif_status_off_badge">Fra</string>
     <string name="settings_dose_reminders">Dosispåmindelser</string>
     <string name="settings_dose_reminders_sub">En notifikation ved hver dosis</string>
     <string name="settings_follow_up">Opfølgende påmindelse</string>
@@ -580,6 +582,17 @@
     <string name="settings_erase_sub">Al medicin, alle planer og hele loggen</string>
     <string name="settings_erase_title">Slet alt?</string>
     <string name="settings_erase_body">Dette sletter permanent al medicin, alle recepter og hele historikken fra denne enhed.</string>
+    <string name="settings_import_confirm_title">Erstat alt?</string>
+    <string name="settings_import_confirm_body">Import erstatter det, der er på denne enhed — %1$s og %2$s — med indholdet af sikkerhedskopien. Det kan ikke fortrydes.</string>
+    <string name="settings_import_confirm_action">Erstat mine data</string>
+    <plurals name="settings_import_confirm_medications">
+        <item quantity="one">%1$d lægemiddel</item>
+        <item quantity="other">%1$d lægemidler</item>
+    </plurals>
+    <plurals name="settings_import_confirm_logs">
+        <item quantity="one">%1$d dosisregistrering</item>
+        <item quantity="other">%1$d dosisregistreringer</item>
+    </plurals>
     <string name="settings_msg_link_failed">Linket kunne ikke åbnes.</string>
     <string name="settings_msg_exported">Sikkerhedskopi eksporteret.</string>
     <string name="settings_msg_export_failed">Sikkerhedskopien kunne ikke eksporteres.</string>

@@ -594,6 +594,8 @@
     <string name="settings_notif_permission_sub">Нажмите, чтобы разрешить напоминания</string>
     <string name="settings_notif_status">Статус уведомлений</string>
     <string name="settings_notif_status_sub">Открыть настройки уведомлений Android</string>
+    <string name="settings_notif_status_off_sub">Уведомления заблокированы — напоминания до вас не дойдут. Нажмите, чтобы включить их снова.</string>
+    <string name="settings_notif_status_off_badge">Выкл.</string>
     <string name="settings_dose_reminders">Напоминания о дозах</string>
     <string name="settings_dose_reminders_sub">Уведомление для каждой дозы</string>
     <string name="settings_follow_up">Повторное напоминание</string>
@@ -630,6 +632,21 @@
     <string name="settings_erase_sub">Все препараты, планы и записи</string>
     <string name="settings_erase_title">Стереть всё?</string>
     <string name="settings_erase_body">Это навсегда удалит все препараты, рецепты и историю с этого устройства.</string>
+    <string name="settings_import_confirm_title">Заменить всё?</string>
+    <string name="settings_import_confirm_body">Импорт заменит то, что есть на этом устройстве — %1$s и %2$s — содержимым резервной копии. Отменить это будет нельзя.</string>
+    <string name="settings_import_confirm_action">Заменить мои данные</string>
+    <plurals name="settings_import_confirm_medications">
+        <item quantity="one">%1$d препарат</item>
+        <item quantity="few">%1$d препарата</item>
+        <item quantity="many">%1$d препаратов</item>
+        <item quantity="other">%1$d препарата</item>
+    </plurals>
+    <plurals name="settings_import_confirm_logs">
+        <item quantity="one">%1$d запись о дозе</item>
+        <item quantity="few">%1$d записи о дозах</item>
+        <item quantity="many">%1$d записей о дозах</item>
+        <item quantity="other">%1$d записи о дозах</item>
+    </plurals>
     <string name="settings_msg_link_failed">Не удалось открыть ссылку.</string>
     <string name="settings_msg_exported">Резервная копия сохранена.</string>
     <string name="settings_msg_export_failed">Не удалось сохранить резервную копию.</string>

@@ -8,9 +8,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import com.kabi.pillpal.meditick.ui.theme.DS
 import com.kabi.pillpal.meditick.billing.BillingManager
 import com.kabi.pillpal.meditick.data.AppRepository
 import com.kabi.pillpal.meditick.data.SettingsStore
@@ -33,7 +36,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.navigationBarColor = Color.Transparent.toArgb()
-        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
 
         val repository = AppRepository.get(this)
         val settings = SettingsStore.get(this)
@@ -43,6 +45,19 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MediTickTheme(settings) {
+                // The system bars draw over a Daylight page that is nearly
+                // white, so their icons have to flip with the resolved theme —
+                // pinning them light leaves the clock invisible. Resolved here
+                // rather than in onCreate because "follow the system" is only
+                // known once the theme has composed.
+                val dark = DS.colors.isDark
+                val view = LocalView.current
+                LaunchedEffect(dark) {
+                    WindowCompat.getInsetsController(window, view).apply {
+                        isAppearanceLightStatusBars = !dark
+                        isAppearanceLightNavigationBars = !dark
+                    }
+                }
                 MediTickApp(
                     repository = repository, settings = settings, billing = billing,
                     requestNotificationPermission = ::requestNotificationPermission,

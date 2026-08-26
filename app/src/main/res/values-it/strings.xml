@@ -570,6 +570,8 @@
     <string name="settings_notif_permission_sub">Tocca per consentire i promemoria</string>
     <string name="settings_notif_status">Stato delle notifiche</string>
     <string name="settings_notif_status_sub">Apri le impostazioni notifiche di Android</string>
+    <string name="settings_notif_status_off_sub">Le notifiche sono bloccate — nessun promemoria può raggiungerti. Tocca per riattivarle.</string>
+    <string name="settings_notif_status_off_badge">Disattivate</string>
     <string name="settings_dose_reminders">Promemoria dosi</string>
     <string name="settings_dose_reminders_sub">Una notifica a ogni dose</string>
     <string name="settings_follow_up">Promemoria ripetuto</string>
@@ -605,6 +607,19 @@
     <string name="settings_erase_sub">Ogni farmaco, piano e registrazione</string>
     <string name="settings_erase_title">Cancellare tutto?</string>
     <string name="settings_erase_body">Elimina definitivamente farmaci, prescrizioni e cronologia da questo dispositivo.</string>
+    <string name="settings_import_confirm_title">Sostituire tutto?</string>
+    <string name="settings_import_confirm_body">L\'importazione sostituisce ciò che è su questo dispositivo — %1$s e %2$s — con il contenuto del backup. L\'operazione non può essere annullata.</string>
+    <string name="settings_import_confirm_action">Sostituisci i miei dati</string>
+    <plurals name="settings_import_confirm_medications">
+        <item quantity="one">%1$d farmaco</item>
+        <item quantity="many">%1$d farmaci</item>
+        <item quantity="other">%1$d farmaci</item>
+    </plurals>
+    <plurals name="settings_import_confirm_logs">
+        <item quantity="one">%1$d dose registrata</item>
+        <item quantity="many">%1$d dosi registrate</item>
+        <item quantity="other">%1$d dosi registrate</item>
+    </plurals>
     <string name="settings_msg_link_failed">Impossibile aprire questo link.</string>
     <string name="settings_msg_exported">Backup esportato.</string>
     <string name="settings_msg_export_failed">Impossibile esportare il backup.</string>
